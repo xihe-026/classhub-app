@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "start": "node server.js",
+    "preview": "node server.js",
+    "test:integration": "node scripts/integration-test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
