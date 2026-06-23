@@ -175,6 +175,44 @@
         <div class="grid grid-4 admin-kpi-grid"><div class="card"><div class="stat-number">32</div><div class="stat-label">活跃课程</div></div><div class="card"><div class="stat-number">${productState.publishedAssignments}</div><div class="stat-label">本地发布作业</div></div><div class="card card-blue"><div class="stat-number">${riskCount}</div><div class="stat-label">高影响事件</div></div><div class="card"><div class="stat-number">${activeEvents}</div><div class="stat-label">业务事件</div></div></div>
         <div class="split content-stack admin-overview-split"><div class="card"><h3>运营动态</h3><div class="list" style="margin-top:16px">${adminRows}</div></div><aside class="card card-blue"><h3>平台治理提醒</h3><div class="comment-box" style="margin-top:12px">当前本地业务事件 ${activeEvents} 条，审计日志 ${auditTotal} 条，通知 ${notices} 条。管理员可从风险和审计页继续下钻。</div><button class="btn btn-dark" style="margin-top:16px" onclick="go('adminAuditLogs')">查看审计日志</button></aside></div>`;
     }
+    function renderProductGradePage() {
+      const submissions = productState.submissions;
+      const graded = submissions.filter(s => gradeForSubmission(s));
+      const pending = submissions.filter(s => !gradeForSubmission(s));
+      const pendingCount = pending.length;
+      const gradedCount = graded.length;
+      const scores = graded.map(s => gradeForSubmission(s)?.score || 0).filter(s => s > 0);
+      const avgScore = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '--';
+      const maxScore = scores.length ? Math.max(...scores) : '--';
+      const minScore = scores.length ? Math.min(...scores) : '--';
+
+      const queueRows = submissions.length
+        ? submissions.map(s => {
+            const g = gradeForSubmission(s);
+            const isGraded = !!g;
+            const statusClass = isGraded ? 'success' : 'warning';
+            const statusText = isGraded ? `已评分 · ${g.score}分` : '待评分';
+            const studentName = escapeHtml(s.studentName || '学生');
+            return `<div class="assignment-row" data-grading-card data-status="${isGraded ? 'graded' : 'pending'}"><div><div class="row-title">${studentName} · ${escapeHtml(s.assignmentTitle)}</div><div class="meta"><span>${formatProductTime(s.submittedAt)}</span><span>v${s.version}</span><span class="badge ${statusClass}">${statusText}</span></div></div><div class="row-actions"><button class="btn btn-secondary" onclick="openSubmissionDetail('${s.id}')">查看提交详情</button><button class="btn btn-ghost" onclick="loadSubmissionForGrading('${s.id}')">载入评分</button></div></div>`;
+          }).join('')
+        : `<div class="assignment-row"><div><div class="row-title">暂无学生提交</div><div class="meta"><span>学生提交作业后会出现在这里，等待老师评分。</span><span class="badge">空队列</span></div></div></div>`;
+
+      const firstSubmission = submissions[0];
+      const detailStudent = firstSubmission ? escapeHtml(firstSubmission.studentName || '学生') : '--';
+      const detailTitle = firstSubmission ? escapeHtml(firstSubmission.assignmentTitle) : '暂无提交';
+      const detailVersion = firstSubmission ? `v${firstSubmission.version}` : '--';
+      const detailLink = firstSubmission ? escapeHtml(firstSubmission.link || '未填写链接') : '--';
+      const detailNote = firstSubmission ? escapeHtml(firstSubmission.note || '无说明') : '--';
+      const detailTime = firstSubmission ? formatProductTime(firstSubmission.submittedAt) : '--';
+
+      return `
+        <div class="section-head" style="margin-top:0"><div><span class="badge">老师评分</span><h2 style="margin-top:12px">提交详情 / 老师评分</h2><p>按学生查看提交内容、链接和说明，进入 Rubric 给分并写评语，学生随后能在反馈页查看。</p></div><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn btn-secondary" onclick="toast('已切到上一份提交')">上一份</button><button class="btn btn-primary" onclick="toast('已切到下一份提交')">下一份</button></div></div>
+        <div class="grid grid-4"><div class="card"><div class="stat-number">${pendingCount}</div><div class="stat-label">当前待评分</div></div><div class="card"><div class="stat-number">${avgScore}</div><div class="stat-label">平均分</div></div><div class="card"><div class="stat-number">${maxScore} / ${minScore}</div><div class="stat-label">最高分 / 最低分</div></div><div class="card card-blue"><div class="stat-number">${submissions.length}</div><div class="stat-label">提交总数</div></div></div>
+        <div class="section-head"><div><h2>待评分统计</h2><p>先看整体提交量和评分进度，再逐份打分。</p></div></div>
+        <div class="tabs"><button id="gradingFilterAll" class="tab-pill active" data-grading-status="all" onclick="filterGrading('all')">全部 ${submissions.length}</button><button class="tab-pill" data-grading-status="pending" onclick="filterGrading('pending')">未评分 ${pendingCount}</button><button class="tab-pill" data-grading-status="graded" onclick="filterGrading('graded')">已评分 ${gradedCount}</button></div>
+        <div class="split"><div><div class="card"><h3>提交队列</h3><div class="list" style="margin-top:16px">${queueRows}</div><div id="gradingEmptyState" style="display:none">${emptyState('没有匹配的提交', '切换到「全部」查看当前作业的所有提交。')}</div></div></div><div class="card content-stack"><h3>提交材料</h3><div class="comment-box" style="margin-top:16px">学生：${detailStudent}<br/>文档链接：${detailLink}<br/>说明：${detailNote}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="openStudentDocumentLink()">打开文档链接</button><button class="btn btn-ghost" onclick="go('assignments')">查看作业要求</button></div></div><div id="submissionReviewPanel" class="card content-stack"><span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${detailStudent} · ${detailTitle}</h3><p class="desc">${detailVersion} · ${detailTime}。老师先核对报告内容、版本、风险和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>需求覆盖 40%</h3><input class="field" type="number" min="0" max="40" value="0"></input></div><div class="card"><h3>流程清晰度 35%</h3><input class="field" type="number" min="0" max="35" value="0"></input></div><div class="card"><h3>表达规范性 25%</h3><input class="field" type="number" min="0" max="25" value="0"></input></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage()">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div></div></div>`;
+    }
+
     function hydrateProductizedPages() {
       const studentHome = document.getElementById('studentHome');
       if (studentHome) studentHome.innerHTML = renderProductStudentHome();
@@ -192,6 +230,8 @@
       if (peerAssignPage) peerAssignPage.innerHTML = renderProductPeerAssignPage();
       const aiGradingPage = document.getElementById('aiGrading');
       if (aiGradingPage) aiGradingPage.innerHTML = renderProductAiGradingPage();
+      const gradePage = document.getElementById('grade');
+      if (gradePage) gradePage.innerHTML = renderProductGradePage();
       const receipt = document.getElementById('submissionReceiptCard');
       if (receipt) {
         receipt.innerHTML = `<span class="badge ${latestSubmission() ? 'success' : 'warning'}">${latestSubmission() ? `已提交 v${latestSubmission().version}` : '等待提交'}</span><h3 style="margin-top:12px">提交凭证</h3><p class="desc">提交成功后给学生一个可追溯凭证，证明自己已经提交，也能知道后续是否还能修改。</p>${renderSubmissionReceiptGrid()}<div class="section-head"><div><h3>状态流转</h3><p>回执页让学生知道当前提交已经进入哪个环节。</p></div></div><div class="workflow"><div class="workflow-step" data-receipt-step="submitted"><div class="step-number">1</div><p class="desc">已提交：系统保存提交编号和当前版本。</p></div><div class="workflow-step" data-receipt-step="notified"><div class="step-number">2</div><p class="desc">通知确认：老师端提交队列和通知中心已同步。</p></div><div class="workflow-step" data-receipt-step="grading"><div class="step-number">3</div><p class="desc">等待评分：老师评分后进入成绩反馈页。</p></div></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="viewSubmissionReceipt()">查看回执</button><button class="btn btn-secondary" onclick="editSubmittedWork()">可修改入口</button><button class="btn btn-ghost" onclick="downloadSubmissionReceipt()">下载提交凭证</button><button class="btn btn-primary" onclick="confirmSubmissionNotification()">通知确认</button></div>`;

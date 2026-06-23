@@ -143,8 +143,19 @@ const ProductStore = {
     }
   },
 
-  publishAssignmentLocally() {
+  publishAssignmentLocally(payload) {
+    const newAssignment = {
+      id: productId('assignment'),
+      courseId: payload.courseId || 'course_001',
+      title: payload.title,
+      description: payload.description || '',
+      status: payload.status || 'published',
+      dueAt: new Date(payload.dueAt || Date.now() + 7 * 864e5).getTime(),
+      publishedAt: Date.now(),
+    };
+    productState.assignments.unshift(newAssignment);
     productState.publishedAssignments += 1;
+    return newAssignment;
   },
 
   async publishAssignment(payload) {
@@ -154,11 +165,12 @@ const ProductStore = {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      this.publishAssignmentLocally();
+      this.syncAssignmentsLocally([assignment, ...productState.assignments]);
+      productState.publishedAssignments += 1;
       return { assignment, mode: 'api' };
     } catch (error) {
-      this.publishAssignmentLocally();
-      return { assignment: null, mode: 'local', error };
+      const localAssignment = this.publishAssignmentLocally(payload);
+      return { assignment: localAssignment, mode: 'local', error };
     }
   },
 

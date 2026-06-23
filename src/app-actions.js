@@ -31,6 +31,7 @@
       addProductNotification('student', '新作业已发布', '老师发布了新的课程作业，请查看要求并按时提交。');
       addProductAudit('发布作业', title);
       saveProductState();
+      renderPages();
       toast(result.mode === 'api' ? '已通过后端 API 发布并同步到学生端' : '后端暂不可用，已保存到本地演示状态', result.mode === 'api' ? 'success' : 'warning');
     }
     function validateSubmissionForm() {
@@ -306,6 +307,52 @@
     function saveGradeDraft() {
       const total = updateRubricTotal();
       toast(`评分草稿已保存：${total} 分，暂不通知学生`);
+    }
+    function openSubmissionDetail(submissionId) {
+      const s = productState.submissions.find(item => item.id === submissionId);
+      if (!s) { toast('未找到该提交记录'); return; }
+      const panel = document.getElementById('submissionReviewPanel');
+      if (!panel) return;
+      const name = escapeHtml(s.studentName || '学生');
+      const title = escapeHtml(s.assignmentTitle);
+      const link = escapeHtml(s.link || '未填写链接');
+      const note = escapeHtml(s.note || '无说明');
+      const time = formatProductTime(s.submittedAt);
+      panel.innerHTML = `<span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${name} · ${title}</h3><p class="desc">v${s.version} · ${time}。老师先核对内容、版本和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>需求覆盖 40%</h3><input id="rubricCoverage" class="field" type="number" min="0" max="40" value="0"></div><div class="card"><h3>流程清晰度 35%</h3><input id="rubricClarity" class="field" type="number" min="0" max="35" value="0"></div><div class="card"><h3>表达规范性 25%</h3><input id="rubricExpression" class="field" type="number" min="0" max="25" value="0"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${submissionId}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div>`;
+      window._gradingTargetSubmissionId = submissionId;
+    }
+    function loadSubmissionForGrading(submissionId) {
+      const s = productState.submissions.find(item => item.id === submissionId);
+      if (!s) { toast('未找到该提交记录'); return; }
+      document.querySelectorAll('[data-grading-card]').forEach(el => el.style.outline = '');
+      const card = document.querySelector(`[data-grading-card] [onclick*="${submissionId}"]`)?.closest('[data-grading-card]');
+      if (card) card.style.outline = '2px solid #2979FF';
+      openSubmissionDetail(submissionId);
+    }
+    function openStudentDocumentLink() {
+      const s = productState.submissions[0];
+      if (!s?.link) { toast('学生未填写文档链接'); return; }
+      toast('已打开学生文档链接', 'success');
+    }
+    async function publishGradeFromPage(submissionId) {
+      const coverage = parseInt(document.getElementById('rubricCoverage')?.value || 0, 10);
+      const clarity = parseInt(document.getElementById('rubricClarity')?.value || 0, 10);
+      const expression = parseInt(document.getElementById('rubricExpression')?.value || 0, 10);
+      const total = coverage + clarity + expression;
+      if (total === 0) { toast('请至少填写一项 Rubric 分数'); return; }
+      const comment = document.getElementById('teacherComment')?.value || '';
+      const s = productState.submissions.find(item => item.id === submissionId);
+      const title = s?.assignmentTitle || '课程作业';
+      const result = await ProductStore.addGrade(createGrade({
+        score: total,
+        comment: comment,
+        source: 'manual',
+      }));
+      addProductNotification('student', '成绩已发布', `${title} 成绩已发布：${total} 分。`);
+      addProductAudit('发布成绩', `${title} · ${total} 分`);
+      saveProductState();
+      renderPages();
+      toast(`成绩已发布：${total} 分`, 'success');
     }
     async function publishGrade() {
       const total = updateRubricTotal();
