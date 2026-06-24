@@ -1,0 +1,547 @@
+// Business actions extracted from app.js: assignment, submission, notifications, grading, AI, and platform operations.
+    function carouselSubmission(studentName, link, note) {
+      document.querySelectorAll('[data-grading-card]').forEach(el => el.style.outline = '');
+      const card = document.querySelector(`[data-grading-student="${studentName}"]`);
+      if (card) card.style.outline = '2px solid #2979FF';
+      const material = document.getElementById('submissionMaterialContent');
+      if (material) material.innerHTML = `学生：${studentName}<br/>文档链接：${link}<br/>说明：${note}`;
+      const panel = document.getElementById('submissionReviewPanel');
+      if (panel) {
+        const h3 = panel.querySelector('h3');
+        if (h3) h3.textContent = `${studentName} · 软件工程需求分析报告`;
+        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+    function publishAssignment() {
+      if (!validateAssignmentForm()) { toast('请先补全作业信息'); return; }
+      withButtonLoading('publishSubmit', '发布中...', () => syncAssignmentToStudents());
+    }
+    function previewAssignment() {
+      if (!validateAssignmentForm()) { toast('请先补全作业信息，再核对发布内容', 'error'); return; }
+      const preview = document.getElementById('assignmentPreviewCard');
+      if (preview) preview.classList.add('card-blue');
+      toast('已完成发布内容检查，学生收到的作业信息可核对', 'success');
+    }
+    function saveAssignmentDraft() {
+      if (!validateAssignmentForm()) { toast('请先补全作业信息，再保存草稿', 'error'); return; }
+      toast('草稿已保存到草稿箱', 'success');
+    }
+    function scheduleAssignmentPublish() {
+      if (!validateAssignmentForm()) { toast('请先补全作业信息，再设置定时发布', 'error'); return; }
+      toast('已设置定时发布：今晚 20:00', 'success');
+    }
+    async function syncAssignmentToStudents() {
+      const title = document.getElementById('assignmentTitle')?.value?.trim() || '新作业';
+      const description = document.getElementById('assignmentDescription')?.value?.trim() || '课程作业说明';
+      const deadline = document.getElementById('assignmentDeadline')?.value || '2026-06-30T23:59';
+      const result = await ProductStore.publishAssignment({
+        courseId: 'course_001',
+        title,
+        description,
+        dueAt: new Date(deadline).toISOString(),
+        status: 'published',
+      });
+      addProductNotification('student', '新作业已发布', '老师发布了新的课程作业，请查看要求并按时提交。');
+      addProductAudit('发布作业', title);
+      saveProductState();
+      renderPages();
+      toast(result.mode === 'api' ? '已通过后端 API 发布并同步到学生端' : '后端暂不可用，已保存到本地演示状态', result.mode === 'api' ? 'success' : 'warning');
+    }
+    function validateSubmissionForm() {
+      const form = document.getElementById('submissionForm');
+      if (form) clearFieldErrors(form);
+      const link = document.getElementById('submissionLink')?.value.trim() || '';
+      const note = document.getElementById('submissionNote')?.value.trim() || '';
+      let ok = true;
+      if (!link && !note) {
+        setFieldError('submissionLink', '文档链接和提交说明至少填写一项');
+        setFieldError('submissionNote', '文档链接和提交说明至少填写一项');
+        ok = false;
+      }
+      if (link && !/^https?:\/\/.+/.test(link)) { setFieldError('submissionLink', '链接需要以 http:// 或 https:// 开头'); ok = false; }
+      return ok;
+    }
+    async function submitAssignment() {
+      if (!validateSubmissionForm()) { toast('请先修正提交信息'); return; }
+      const previous = ProductStore.getLatestSubmission();
+      const nextVersion = previous ? previous.version + 1 : 1;
+      const result = await ProductStore.addSubmission(createSubmission({
+        link: document.getElementById('submissionLink')?.value.trim() || '',
+        note: document.getElementById('submissionNote')?.value.trim() || '',
+        version: nextVersion,
+      }));
+      addProductNotification('teacher', '收到新的作业提交', `林小雨提交了需求分析报告 v${result.submission.version}。`);
+      addProductAudit('提交作业', `需求分析报告 v${result.submission.version}`);
+      saveProductState();
+      toast(result.mode === 'api' ? '已通过后端 API 提交作业' : '后端暂不可用，已保存到本地演示状态', result.mode === 'api' ? 'success' : 'warning');
+      viewSubmissionReceipt();
+    }
+    function viewSubmissionReceipt() {
+      toast('已打开提交成功回执', 'success');
+    }
+    function editSubmittedWork() {
+      toast('已进入可修改提交模式', 'info');
+    }
+    function downloadSubmissionReceipt() {
+      toast('提交凭证已下载', 'success');
+    }
+    function confirmSubmissionNotification() {
+      toast('已确认收到提交通知', 'success');
+    }
+    function toast(msg, type = 'info') {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = `toast ${type}`;
+      window.requestAnimationFrame(() => el.classList.add('show'));
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+    function openConfirmDialog(options) {
+      const modal = document.getElementById('confirmModal');
+      const dialog = document.getElementById('confirmDialog');
+      const tone = options.tone || 'warning';
+      pendingConfirmAction = options.onConfirm || null;
+      document.getElementById('confirmTitle').textContent = options.title || '确认操作';
+      document.getElementById('confirmDesc').textContent = options.desc || '请确认是否继续。';
+      document.getElementById('confirmAction').textContent = options.confirmText || '确认';
+      document.getElementById('confirmAction').className = tone === 'danger' ? 'btn btn-danger' : 'btn btn-primary';
+      document.getElementById('confirmTone').textContent = tone === 'danger' ? '危险操作' : '确认操作';
+      dialog.classList.toggle('danger', tone === 'danger');
+      modal.classList.add('show');
+    }
+    function closeConfirmDialog() {
+      pendingConfirmAction = null;
+      document.getElementById('confirmModal').classList.remove('show');
+    }
+    function confirmDialogAction() {
+      const action = pendingConfirmAction;
+      closeConfirmDialog();
+      if (typeof action === 'function') action();
+    }
+    function confirmPublishGrade() {
+      openConfirmDialog({ title: '确认发布成绩吗？', desc: '发布后学生将立即看到成绩和评语。', confirmText: '发布成绩', onConfirm: publishGrade });
+    }
+    function confirmRemoveMember() {
+      toast('移出课程需要二次确认', 'warning');
+      openConfirmDialog({ title: '确认移出课程成员吗？', desc: '移出后该成员将无法继续访问课程内容。', confirmText: '移出成员', tone: 'danger', onConfirm: () => toast('成员已移出课程', 'success') });
+    }
+    function confirmArchiveAssignment() {
+      openConfirmDialog({ title: '确认归档作业吗？', desc: '归档后作业默认只读，不再允许新提交。', confirmText: '归档作业', tone: 'danger', onConfirm: () => toast('作业已归档', 'success') });
+    }
+    function confirmMarkAllRead() {
+      openConfirmDialog({ title: '确认全部标为已读吗？', desc: '所有未读通知会变为已读状态，后续只保留历史记录。', confirmText: '全部标为已读', onConfirm: async () => {
+        const result = await ProductStore.markVisibleNotificationsRead(role);
+        saveProductState();
+        renderPages();
+        go('notifications');
+        toast(result.mode === 'api' ? '已通过后端 API 全部标记为已读' : '后端暂不可用，已在本地标记为已读', result.mode === 'api' ? 'success' : 'warning');
+      } });
+    }
+    function confirmLogout() {
+      openConfirmDialog({ title: '确认退出登录吗？', desc: '退出后将返回登录页，当前未保存的页面状态可能丢失。', confirmText: '退出登录', tone: 'warning', onConfirm: showLogin });
+    }
+    function filterNotifications(type) {
+      document.querySelectorAll('[data-notification-type]').forEach(item => {
+        const matchesType = type === 'all' || item.dataset.notificationType === type;
+        const matchesUnread = type !== 'unread' || item.dataset.notificationRead === 'false';
+        item.style.display = matchesType && matchesUnread ? '' : 'none';
+      });
+      toast(`已筛选通知：${type}`, 'info');
+    }
+    async function markNotificationRead() {
+      const item = ProductStore.getFirstUnreadNotification(role);
+      if (item) {
+        const result = await ProductStore.markNotificationRead(item, role);
+        saveProductState();
+        renderPages();
+        go('notifications');
+        toast(result.mode === 'api' ? '已通过后端 API 标记为已读' : '已在本地标记为已读', result.mode === 'api' ? 'success' : 'warning');
+        return;
+      }
+      toast('通知已标记为已读', 'success');
+    }
+    async function jumpFromNotification(target, notificationId) {
+      if (notificationId) {
+        const item = productState.notifications.find(n => n.id === notificationId);
+        if (item && !item.read) {
+          const result = await ProductStore.markNotificationRead(item, role);
+          saveProductState();
+          // Update DOM attributes
+          const domEl = document.querySelector(`[data-notification-id="${notificationId}"]`);
+          if (domEl) {
+            domEl.setAttribute('data-notification-read', 'true');
+            const badge = domEl.querySelector('.badge');
+            if (badge) {
+              badge.classList.replace('warning', 'success');
+              badge.textContent = '已读';
+            }
+          }
+          if (typeof updateProductStateBadges === 'function') updateProductStateBadges();
+        }
+      }
+      go(target);
+    }
+    async function syncNotificationCenter() {
+      const result = await ProductStore.listNotifications(role);
+      saveProductState();
+      renderPages();
+      go('notifications');
+      toast(result.mode === 'api' ? '已通过后端 API 同步通知中心' : '后端暂不可用，已显示本地通知', result.mode === 'api' ? 'success' : 'warning');
+    }
+    function openMySubmissionReceipt() {
+      toast('已打开该提交回执', 'success');
+      go('submit');
+    }
+    function openMySubmissionFeedback() {
+      toast('已打开该提交的成绩反馈', 'success');
+      go('feedback');
+    }
+    function requestMySubmissionReview() {
+      toast('该提交已进入复核流程', 'warning');
+    }
+    function compareMySubmissionVersions() {
+      toast('已打开版本对比视图', 'info');
+    }
+    function openStudentLearningProfile() {
+      toast('已打开学生学习档案', 'success');
+    }
+    function exportStudentLearningProfile() {
+      toast('学生学习档案已导出', 'success');
+    }
+    function sendStudentPersonalReminder() {
+      toast('已发送个性化提醒', 'success');
+    }
+    function createStudentFollowUpPlan() {
+      toast('已生成老师跟进计划', 'success');
+    }
+    function openCourseAnalytics() {
+      toast('已打开课程数据分析看板', 'success');
+    }
+    function exportCourseAnalytics() {
+      toast('课程分析报表已导出', 'success');
+    }
+    function remindRiskStudents() {
+      toast('已提醒风险学生', 'warning');
+    }
+    function assignPendingGrading() {
+      toast('待评分任务已分配给助教', 'success');
+    }
+    function askTeacherQuestion() {
+      toast('已打开反馈追问输入框，老师会收到站内消息', 'success');
+    }
+    function requestGradeReview() {
+      openConfirmDialog({ title: '确认申请复核吗？', desc: '申请复核后老师会重新查看 Rubric 分项与原提交内容。', confirmText: '申请复核', onConfirm: () => toast('复核申请已提交', 'success') });
+    }
+    function viewRubricExplanation() {
+      toast('评分说明：需求完整性、流程清晰度、表达规范性三项合计 100 分', 'info');
+    }
+    function submitFeedbackQuestion() {
+      toast('追问已发送给老师', 'success');
+    }
+    function replyFeedbackQuestion() {
+      toast('老师回复已同步给学生', 'success');
+    }
+    function resolveFeedbackQuestion() {
+      toast('追问已标记为已解决', 'success');
+    }
+    function syncFeedbackQuestionNotification() {
+      toast('追问通知已同步到双方通知中心', 'success');
+    }
+
+// Peer review, AI grading, grading, admin, and announcement actions.
+    async function submitPeerReview() {
+      const result = await ProductStore.addPeerReview(createPeerReview({
+        revieweeName: '陈明',
+        revieweeId: 'user_student_002',
+        score: 84,
+        comment: '报告结构完整，建议补充异常场景和验收标准。',
+      }));
+      addProductNotification('teacher', '学生已提交互评', '林小雨完成了需求分析报告互评。');
+      addProductAudit('提交互评', '需求分析报告 · 陈明');
+      saveProductState();
+      toast(result.mode === 'api' ? '已通过后端 API 提交互评' : '后端暂不可用，已保存到本地', result.mode === 'api' ? 'success' : 'warning');
+    }
+    function savePeerReviewDraft() {
+      toast('互评草稿已保存，截止前仍可修改');
+    }
+    function openPeerSubmission() {
+      toast('已打开被评作品链接');
+    }
+    function flagPeerReviewIssue() {
+      toast('已标记该互评为需老师复核', 'warning');
+    }
+    function runAiGrading() {
+      toast('AI 初评已生成：建议 88 分，等待老师确认', 'success');
+    }
+    function applyAiSuggestion() {
+      const completeness = document.getElementById('rubricCompleteness');
+      const usability = document.getElementById('rubricUsability');
+      const visual = document.getElementById('rubricVisual');
+      const comment = document.getElementById('teacherComment');
+      if (completeness) completeness.value = 34;
+      if (usability) usability.value = 31;
+      if (visual) visual.value = 23;
+      if (comment) comment.value = 'AI 建议：报告结构完整，需求边界较清晰；建议补充异常场景、验收标准和数据字段说明。老师已确认后发布。';
+      const suggestedScore = document.getElementById('rubricTotal') ? updateRubricTotal() : 88;
+      ProductStore.addAiSuggestion(createAiSuggestion({ suggestedScore }));
+      addProductAudit('采纳 AI 建议', '需求分析报告');
+      saveProductState();
+      renderPages();
+      toast('已采纳 AI 建议并写入 Rubric 评分区', 'success');
+    }
+    function rejectAiSuggestion() {
+      toast('已保留人工评分，AI 建议仅作为参考');
+    }
+    async function publishAiConfirmedGrade() {
+      const total = ProductStore.getLatestAiSuggestion()?.suggestedScore || (document.getElementById('rubricTotal') ? updateRubricTotal() : 88);
+      const result = await ProductStore.addGrade(createGrade({
+        score: total,
+        comment: document.getElementById('teacherComment')?.value || 'AI 初评建议已由老师确认，建议继续补充异常场景、验收标准和关键字段说明。',
+        source: 'ai-confirmed',
+      }));
+      addProductNotification('student', '成绩已发布', `需求分析报告成绩已发布：${total} 分。`);
+      addProductAudit('AI 建议确认发布', `需求分析报告 · ${total} 分`);
+      saveProductState();
+      renderPages();
+      toast(result.mode === 'api' ? `已通过后端 API 发布成绩：${total} 分` : `后端暂不可用，已在本地发布成绩：${total} 分`, result.mode === 'api' ? 'success' : 'warning');
+    }
+    function askCourseBot() {
+      const input = document.getElementById('botQuestionInput');
+      const answer = document.getElementById('botAnswer');
+      const question = input?.value?.trim() || '这次作业需要重点补哪些内容？';
+      if (answer) {
+        answer.innerHTML = `<strong>答疑机器人：</strong>关于“${question}”，本次《需求分析报告》优先看 3 点：需求范围是否完整、业务流程是否清楚、验收标准是否可执行。依据来自作业要求和 Rubric。若你要确认自己的具体扣分，请转老师处理。`;
+      }
+      toast('机器人已根据作业要求和 Rubric 生成回答', 'success');
+    }
+    function escalateBotQuestion() {
+      toast('该问题已转给老师确认，并同步到通知中心', 'warning');
+    }
+    function saveBotAnswerToFaq() {
+      toast('已沉淀为课程高频问题，老师端可转为公告');
+    }
+
+    function updateRubricTotal() {
+      const completeness = Number(document.getElementById('rubricCompleteness')?.value || 0);
+      const usability = Number(document.getElementById('rubricUsability')?.value || 0);
+      const visual = Number(document.getElementById('rubricVisual')?.value || 0);
+      const total = Math.max(0, Math.min(100, completeness + usability + visual));
+      const totalEl = document.getElementById('rubricTotal');
+      if (totalEl) totalEl.textContent = `${total} / 100`;
+      return total;
+    }
+    function applyCommentTemplate(template) {
+      const comment = document.getElementById('teacherComment');
+      if (comment) comment.value = template;
+      toast('已套用评语模板');
+    }
+    function saveGradeDraft() {
+      const total = updateRubricTotal();
+      toast(`评分草稿已保存：${total} 分，暂不通知学生`);
+    }
+    function openSubmissionDetail(submissionId) {
+      const s = productState.submissions.find(item => item.id === submissionId);
+      if (!s) { toast('未找到该提交记录'); return; }
+      const panel = document.getElementById('submissionReviewPanel');
+      if (!panel) return;
+      const name = escapeHtml(s.studentName || '学生');
+      const title = escapeHtml(s.assignmentTitle);
+      const link = escapeHtml(s.link || '未填写链接');
+      const note = escapeHtml(s.note || '无说明');
+      const time = formatProductTime(s.submittedAt);
+      panel.innerHTML = `<span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${name} · ${title}</h3><p class="desc">v${s.version} · ${time}。老师先核对内容、版本和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>需求覆盖 40%</h3><input id="rubricCoverage" class="field" type="number" min="0" max="40" value="0"></div><div class="card"><h3>流程清晰度 35%</h3><input id="rubricClarity" class="field" type="number" min="0" max="35" value="0"></div><div class="card"><h3>表达规范性 25%</h3><input id="rubricExpression" class="field" type="number" min="0" max="25" value="0"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${submissionId}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div>`;
+      window._gradingTargetSubmissionId = submissionId;
+      panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    function loadSubmissionForGrading(submissionId) {
+      const s = productState.submissions.find(item => item.id === submissionId);
+      if (!s) { toast('未找到该提交记录'); return; }
+      document.querySelectorAll('[data-grading-card]').forEach(el => el.style.outline = '');
+      const card = document.querySelector(`[data-grading-card] [onclick*="${submissionId}"]`)?.closest('[data-grading-card]');
+      if (card) card.style.outline = '2px solid #2979FF';
+      openSubmissionDetail(submissionId);
+    }
+    function openStudentDocumentLink() {
+      const s = productState.submissions[0];
+      if (!s?.link) { toast('学生未填写文档链接'); return; }
+      toast('已打开学生文档链接', 'success');
+    }
+    async function publishGradeFromPage(submissionId) {
+      const coverage = parseInt(document.getElementById('rubricCoverage')?.value || 0, 10);
+      const clarity = parseInt(document.getElementById('rubricClarity')?.value || 0, 10);
+      const expression = parseInt(document.getElementById('rubricExpression')?.value || 0, 10);
+      const total = coverage + clarity + expression;
+      if (total === 0) { toast('请至少填写一项 Rubric 分数'); return; }
+      const comment = document.getElementById('teacherComment')?.value || '';
+      const s = productState.submissions.find(item => item.id === submissionId);
+      const title = s?.assignmentTitle || '课程作业';
+      const result = await ProductStore.addGrade(createGrade({
+        score: total,
+        comment: comment,
+        source: 'manual',
+      }));
+      addProductNotification('student', '成绩已发布', `${title} 成绩已发布：${total} 分。`);
+      addProductAudit('发布成绩', `${title} · ${total} 分`);
+      saveProductState();
+      renderPages();
+      toast(`成绩已发布：${total} 分`, 'success');
+    }
+    async function publishGrade() {
+      const total = updateRubricTotal();
+      const result = await ProductStore.addGrade(createGrade({
+        score: total,
+        comment: document.getElementById('teacherComment')?.value || '',
+        source: 'manual',
+      }));
+      addProductNotification('student', '成绩已发布', `需求分析报告成绩已发布：${total} 分。`);
+      addProductAudit('发布成绩', `需求分析报告 · ${total} 分`);
+      saveProductState();
+      toast(result.mode === 'api' ? `已通过后端 API 发布成绩：${total} 分` : `后端暂不可用，已在本地发布成绩：${total} 分`, result.mode === 'api' ? 'success' : 'warning');
+    }
+    function openSubmissionWork() {
+      toast('文档链接已打开', 'success');
+    }
+    function compareSubmissionVersions() {
+      toast('已打开历史版本对比', 'success');
+    }
+    function flagSubmissionRisk() {
+      toast('已标记为需复核提交', 'warning');
+    }
+    function addInlineComment() {
+      toast('批注已保存到当前段落', 'success');
+    }
+    function jumpToGradeFromSubmission() {
+      toast('从提交详情进入评分', 'info');
+      go('grade');
+    }
+    function publishCourseAnnouncement() {
+      toast('课程公告已发布，学生端通知中心可见', 'success');
+    }
+    function remindCourseStudents() {
+      toast('已提醒未提交学生', 'success');
+    }
+    function confirmArchiveInactiveCourse() {
+      openConfirmDialog({ title: '确认归档低活跃课程吗？', desc: '归档后课程将从默认列表隐藏，但历史作业和成绩仍保留只读入口。', confirmText: '归档课程', tone: 'danger', onConfirm: () => toast('低活跃课程已归档', 'success') });
+    }
+    function importStudents() {
+      toast('批量导入学生入口已打开', 'success');
+    }
+    function resolveRiskAlert() {
+      toast('风险预警已标记为处理中', 'warning');
+    }
+    function savePlatformConfig() {
+      toast('系统规则已保存', 'success');
+    }
+    function filterAuditLogs(type) {
+      document.querySelectorAll('[data-audit-type]').forEach(item => {
+        const matchesType = type === 'all' || item.dataset.auditType === type;
+        const matchesHigh = type !== 'high' || item.dataset.auditSeverity === 'high';
+        item.style.display = matchesType && matchesHigh ? '' : 'none';
+      });
+      toast('已筛选审计日志', 'info');
+    }
+    async function syncAuditLogs() {
+      const result = await ProductStore.listAuditLogs();
+      saveProductState();
+      renderPages();
+      go('adminAuditLogs');
+      toast(result.mode === 'api' ? '已通过后端 API 同步审计日志' : '后端暂不可用，已显示本地审计日志', result.mode === 'api' ? 'success' : 'warning');
+    }
+    function exportAuditLogs() {
+      syncAuditLogs();
+      toast('审计日志已准备导出', 'success');
+    }
+    function openAuditDetail() {
+      toast('已打开操作详情', 'info');
+    }
+    function confirmRollbackAuditAction() {
+      openConfirmDialog({ title: '确认发起回滚申请吗？', desc: '回滚前需二次确认并通知相关老师，系统会保留原操作记录和回滚原因。', confirmText: '发起回滚申请', tone: 'danger', onConfirm: () => toast('回滚申请已提交，等待管理员复核', 'warning') });
+    }
+    function chooseComplianceReport(type) {
+      document.querySelectorAll('[data-report-type]').forEach(item => item.classList.toggle('card-blue', item.dataset.reportType === type));
+      toast('已选择合规报表类型', 'info');
+    }
+    function toggleDataMasking() {
+      toast('已切换数据脱敏规则', 'success');
+    }
+    function previewComplianceReport() {
+      toast('已生成合规报表草稿', 'success');
+    }
+    function submitExportRequest() {
+      openConfirmDialog({ title: '确认提交数据导出申请吗？', desc: '导出范围包含本学期课程健康度、风险处理汇总和审计日志关联记录，提交后需要负责人审批。', confirmText: '提交申请', tone: 'warning', onConfirm: () => toast('导出申请已提交，等待负责人审批', 'success') });
+    }
+    function approveExportRequest() {
+      toast('导出申请已审批通过', 'success');
+    }
+    function composeAnnouncement() {
+      const target = document.querySelector('[data-target].card-blue')?.dataset.target || 'all-students';
+      toast('公告已撰写，对象：' + target, 'success');
+    }
+    function scheduleAnnouncement() {
+      toast('公告已定时发布', 'info');
+    }
+    function sendMaintenanceNotice() {
+      toast('维护通知已发送给所有在线用户', 'warning');
+    }
+    function confirmAnnouncementRead() {
+      toast('已确认阅读公告', 'success');
+    }
+    function submitAnnouncementForApproval() {
+      openConfirmDialog({ title: '确认提交公告发布申请吗？', desc: '公告发布前需要负责人审批，确认后系统会通知审批人。', confirmText: '提交申请', tone: 'warning', onConfirm: () => toast('公告发布申请已提交，等待审批', 'success') });
+    }
+    function filterAnnouncements(type) {
+      document.querySelectorAll('[data-announcement-type]').forEach(item => {
+        item.style.display = type === 'all' || item.dataset.announcementType === type ? '' : 'none';
+      });
+      toast('已筛选公告列表', 'info');
+    }
+    function selectAnnouncementTarget(target) {
+      document.querySelectorAll('[data-target]').forEach(item => item.classList.toggle('card-blue', item.dataset.target === target));
+      toast('已选择公告对象：' + target, 'info');
+    }
+    function toggleAnnouncementChannel(channel) {
+      document.querySelectorAll('[data-channel]').forEach(item => item.classList.toggle('card-blue', item.dataset.channel === channel));
+      toast('已选择发送渠道：' + channel, 'info');
+    }
+    function filterStudentAnnouncements(type) {
+      document.querySelectorAll('[data-announcement-id]').forEach(item => {
+        item.style.display = type === 'all' || item.dataset.readStatus === type ? '' : 'none';
+      });
+      toast('已筛选公告列表', 'info');
+    }
+    function confirmReadAnnouncement(id) {
+      const card = document.querySelector(`[data-announcement-id="${id}"]`);
+      if (card) {
+        card.dataset.readStatus = 'read';
+        const badge = card.querySelector('.badge');
+        if (badge) badge.textContent = '已读';
+      }
+      toast('已确认阅读此公告', 'success');
+    }
+    function markAllAsRead() {
+      document.querySelectorAll('[data-announcement-id]').forEach(item => {
+        item.dataset.readStatus = 'read';
+        const badge = item.querySelector('.badge');
+        if (badge) badge.textContent = '已读';
+      });
+      toast('已全部标记为已读', 'success');
+    }
+    function viewAnnouncementDetail(id) {
+      toast('已打开公告详情', 'info');
+    }
+    function exportAnnouncementReadStats() {
+      toast('公告阅读明细已导出', 'success');
+    }
+    function remindUnreadStudents() {
+      toast('已提醒未读学生', 'warning');
+    }
+    function openAnnouncementReadDetail() {
+      toast('已打开公告阅读详情', 'info');
+    }
+    function jumpToStudentAnnouncements() {
+      role = 'student';
+      renderNav();
+      go('studentAnnouncements');
+      toast('已切换到学生公告中心', 'info');
+    }
+

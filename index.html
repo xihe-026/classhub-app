@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassHub 产品化应用</title>
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+<div class="app-shell">
+    <header class="navbar">
+      <div class="nav-inner">
+        <a class="brand" href="#" onclick="openProductIntro(); return false;" aria-label="Class Hub 首页">
+          <div class="logo-mark">CH</div>
+          <div>
+            <div class="brand-title">Class Hub</div>
+            <div class="brand-subtitle">班级作业协作平台</div>
+          </div>
+        </a>
+        <nav class="nav-links app-only" aria-label="顶部导航">
+          <button class="nav-link active" data-top-nav data-top-page="dashboard" type="button">工作台</button>
+          <button class="nav-link" data-top-nav data-top-page="course" type="button">课程</button>
+          <button class="nav-link" data-top-nav data-top-page="assignments" type="button">作业</button>
+          <button class="nav-link" data-top-nav data-top-page="notifications" type="button">通知</button>
+          <button class="nav-link" data-top-nav data-top-page="profile" type="button">个人中心</button>
+        </nav>
+        <div class="nav-actions app-only">
+          <button class="btn btn-secondary" onclick="confirmLogout()">退出登录</button>
+          <div id="roleSwitchHint" class="role-switch-hint"></div>
+        </div>
+      </div>
+    </header>
+
+    <div id="loginView" class="login-view">
+      <section class="login-art">
+        <div class="login-copy">
+          <span class="eyebrow">课程协作 · 作业流转系统</span>
+          <h1>让班级作业流程，从群消息变成清晰可追踪的课程流程</h1>
+          <p>Class Hub 帮助老师发布作业、学生按时提交、助教协同跟进。通知、提交、评分和反馈集中到一个清晰的班级工作台，让每一步都有记录、有提醒、可追踪。</p>
+        </div>
+        <div class="grid grid-3 login-mock-grid">
+          <div class="mock-card"><span class="badge dark">老师</span><div class="mock-line blue"></div><div class="mock-line"></div><div class="mock-line"></div></div>
+          <div class="mock-card"><span class="badge dark">学生</span><div class="mock-line blue"></div><div class="mock-line"></div><div class="mock-line"></div></div>
+          <div class="mock-card"><span class="badge dark">助教</span><div class="mock-line blue"></div><div class="mock-line"></div><div class="mock-line"></div></div>
+        </div>
+      </section>
+      <section class="login-card">
+        <span class="badge">基础版本</span>
+        <h2 style="font-size: 32px; letter-spacing: -.04em; margin: 16px 0 8px;">登录 / 注册</h2>
+        <p class="desc">先选择登录身份，再输入账号密码。学生和老师看到的是不同工作台；发布作业、评分等入口只在登录后按权限出现。</p>
+        <div class="tabs" style="margin-top: 20px;">
+          <button class="tab-pill active" data-auth-tab="login" type="button" onclick="switchAuthMode('login')">登录</button>
+          <button class="tab-pill" data-auth-tab="register" type="button" onclick="switchAuthMode('register')">注册</button>
+        </div>
+        <div class="login-role-grid" aria-label="选择登录身份">
+          <button class="login-role-card active" data-login-role="student" type="button" onclick="selectLoginRole('student')">
+            <span class="login-role-title">我是学生 <span class="login-role-dot"></span></span>
+            <p>查看作业、提交文档、查看老师反馈。</p>
+          </button>
+          <button class="login-role-card" data-login-role="teacher" type="button" onclick="selectLoginRole('teacher')">
+            <span class="login-role-title">我是老师 / 助教 <span class="login-role-dot"></span></span>
+            <p>创建课程、发布作业、查看提交并评分。</p>
+          </button>
+          <button class="login-role-card" data-login-role="admin" type="button" onclick="selectLoginRole('admin')">
+            <span class="login-role-title">我是管理员 <span class="login-role-dot"></span></span>
+            <p>查看系统总览、治理课程、管理账号和风险。</p>
+          </button>
+        </div>
+        <div class="form-grid auth-fields active" data-auth-panel="login" style="grid-template-columns: 1fr;">
+          <div class="field-group"><label for="account">账号 / 邮箱</label><input id="account" class="field" value="student@classhub.com" /><div class="error-text" data-error-for="account"></div></div>
+          <div class="field-group"><label for="password">密码</label><input id="password" class="field" type="password" value="123456" /><div class="error-text" data-error-for="password"></div></div>
+          <button id="loginSubmit" class="btn btn-primary" onclick="loginBySelectedRole()">以学生身份进入</button>
+          <button class="btn btn-ghost" onclick="toast('当前版本请联系管理员重置密码，后续接入邮件重置链接。')">忘记密码</button>
+        </div>
+        <div class="form-grid auth-fields" data-auth-panel="register" style="grid-template-columns: 1fr;">
+          <div id="adminApprovalNotice" class="approval-notice">管理员账号不会自动开通，提交后由第一管理员审批；当前第一管理员仅 1 人。</div>
+          <div class="field-group"><label for="registerName">姓名</label><input id="registerName" class="field" placeholder="请输入真实姓名" /><div class="error-text" data-error-for="registerName"></div></div>
+          <div class="field-group"><label for="registerAccount">邮箱</label><input id="registerAccount" class="field" value="new@classhub.com" /><div class="error-text" data-error-for="registerAccount"></div></div>
+          <div class="field-group"><label for="registerPassword">设置密码</label><input id="registerPassword" class="field" type="password" value="123456" /><div class="error-text" data-error-for="registerPassword"></div></div>
+          <button id="registerSubmit" class="btn btn-primary" onclick="registerBySelectedRole()">注册并以学生身份进入</button>
+          <button class="btn btn-ghost" onclick="switchAuthMode('login')">已有账号，去登录</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="appView" style="display:none;">
+      <div class="mobile-menu" id="mobileMenu"></div>
+      <div class="layout">
+        <aside class="sidebar">
+          <div class="role-tabs current-role-only">
+            <div id="currentRoleBadge" class="role-tab active">学生端</div>
+          </div>
+          <div class="side-label">功能导航</div>
+          <div class="side-nav" id="sideNav"></div>
+          <div class="side-label">网站工具</div>
+          <div class="side-nav" id="utilityNav"></div>
+        </aside>
+        <main class="main">
+          <section class="page" id="productIntro"></section>
+          <section class="page" id="studentHome"></section>
+          <section class="page" id="teacherHome"></section>
+          <section class="page" id="adminHome"></section>
+          <section class="page" id="adminClasses"></section>
+          <section class="page" id="adminUsers"></section>
+          <section class="page" id="adminRisks"></section>
+          <section class="page" id="adminSettings"></section>
+          <section class="page" id="adminAuditLogs"></section>
+          <section class="page" id="adminComplianceReports"></section>
+          <section class="page" id="adminAnnouncements"></section>
+          <section class="page" id="profile"></section>
+          <section class="page" id="notifications"></section>
+          <section class="page" id="studentAnnouncements"></section>
+          <section class="page" id="members"></section>
+          <section class="page" id="mySubmissions"></section>
+          <section class="page" id="create"></section>
+          <section class="page" id="course"></section>
+          <section class="page" id="assignments"></section>
+          <section class="page" id="assignmentDetail"></section>
+          <section class="page" id="submit"></section>
+          <section class="page" id="grade"></section>
+          <section class="page" id="feedback"></section>
+          <section class="page" id="peerReview"></section>
+          <section class="page" id="qaBot"></section>
+          <section class="page" id="aiGrading"></section>
+          <section class="page" id="peerAssign"></section>
+          <section class="page" id="settings"></section>
+          <section class="page" id="appFeedback"></section>
+          <section class="page" id="roleLoginConfirm"></section>
+        </main>
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <div class="confirm-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="confirm-dialog" id="confirmDialog">
+      <div class="icon-box">!</div>
+      <span class="badge warning" id="confirmTone">确认操作</span>
+      <h3 id="confirmTitle">确认操作</h3>
+      <p id="confirmDesc">请确认是否继续。</p>
+      <div class="confirm-actions">
+        <button class="btn btn-secondary" id="confirmCancel" onclick="closeConfirmDialog()">取消</button>
+        <button class="btn btn-primary" id="confirmAction" onclick="confirmDialogAction()">确认</button>
+      </div>
+    </div>
+  </div>
+  <script src="./src/state.js?v=20260624g"></script>
+  <script src="./src/app-models.js?v=20260624g"></script>
+  <script src="./src/app-services.js?v=20260624g"></script>
+  <script src="./src/app-config.js?v=20260624g"></script>
+  <script src="./src/app-shell.js?v=20260624g"></script>
+  <script src="./src/app-auth.js?v=20260624g"></script>
+  <script src="./src/app-view-helpers.js?v=20260624g"></script>
+  <script src="./src/product-renderers.js?v=20260624g"></script>
+  <script src="./src/app-actions.js?v=20260624g"></script>
+  <script src="./src/app-pages.js?v=20260624g"></script>
+  <script src="./src/app.js?v=20260624g"></script>
+</body>
+</html>
