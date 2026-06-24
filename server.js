@@ -45,10 +45,11 @@ const defaultDb = () => ({
   peerReviews: [],
   peerAssignments: [],
   registeredUsers: [],
+  aiSuggestions: [],
 });
 
 const db = loadDb();
-['peerReviews', 'peerAssignments', 'registeredUsers'].forEach(key => {
+['peerReviews', 'peerAssignments', 'registeredUsers', 'aiSuggestions'].forEach(key => {
   if (!Array.isArray(db[key])) db[key] = [];
 });
 
@@ -511,6 +512,295 @@ async function handleApi(req, res, url) {
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit') || 20)));
     const logs = db.auditLogs.filter(item => !action || item.action === action).slice(0, limit);
     return ok(res, logs);
+  }
+
+  // ===== Analytics APIs =====
+
+  if (method === 'GET' && pathname === '/api/v1/analytics/teacher') {
+    const user = requireRole(req, res, ['teacher', 'admin']);
+    if (!user) return;
+    const courseId = url.searchParams.get('courseId') || 'course_001';
+
+    const courseAssignments = db.assignments.filter(a => a.courseId === courseId);
+    const assignmentIds = courseAssignments.map(a => a.id);
+    const courseSubmissions = db.submissions.filter(s => assignmentIds.includes(s.assignmentId));
+    const courseGrades = db.grades.filter(g => courseSubmissions.some(s => s.id === g.submissionId));
+
+    const allStudents = users.filter(u => u.role === 'student').concat(db.registeredUsers.filter(u => u.role === 'student'));
+    const totalStudents = allStudents.length;
+    const submittedCount = new Set(courseSubmissions.map(s => s.studentId)).size;
+    const gradedCount = courseGrades.length;
+    const submissionRate = totalStudents > 0 ? Math.round((submittedCount / totalStudents) * 100) : 0;
+
+    const scores = courseGrades.map(g => g.score).filter(s => typeof s === 'number');
+    const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length * 10) / 10 : 0;
+    const maxScore = scores.length > 0 ? Math.max(...scores) : 0;
+    const minScore = scores.length > 0 ? Math.min(...scores) : 0;
+    const sortedScores = [...scores].sort((a, b) => a - b);
+    const median = sortedScores.length > 0 ? sortedScores[Math.floor(sortedScores.length / 2)] : 0;
+
+    // Score distribution buckets
+    const buckets = { '90-100': 0, '80-89': 0, '70-79': 0, '60-69': 0, '<60': 0 };
+    scores.forEach(s => { if (s >= 90) buckets['90-100']++; else if (s >= 80) buckets['80-89']++; else if (s >= 70) buckets['70-79']++; else if (s >= 60) buckets['60-69']++; else buckets['<60']++; });
+
+    // Risk students: late submissions or score < 60
+    const lateSubmissions = courseSubmissions.filter(s => s.status === 'late');
+    const riskStudentIds = new Set(lateSubmissions.map(s => s.studentId));
+    courseGrades.filter(g => g.score < 60).forEach(g => {
+      const sub = courseSubmissions.find(s => s.id === g.submissionId);
+      if (sub) riskStudentIds.add(sub.studentId);
+    });
+
+    // Per-assignment submission stats
+    const assignmentStats = courseAssignments.map(assn => {
+      const subs = courseSubmissions.filter(s => s.assignmentId === assn.id);
+      const graded = courseGrades.filter(g => subs.some(s => s.id === g.submissionId));
+      return {
+        id: assn.id,
+        title: assn.title,
+        status: assn.status,
+        dueAt: assn.dueAt,
+        submitted: subs.length,
+        graded: graded.length,
+        rate: totalStudents > 0 ? Math.round((subs.length / totalStudents) * 100) : 0,
+      };
+    });
+
+    return ok(res, {
+      courseId,
+      totalStudents,
+      submittedCount,
+      gradedCount,
+      pendingGrading: submittedCount - gradedCount,
+      submissionRate,
+      avgScore,
+      maxScore,
+      minScore,
+      median,
+      scoreDistribution: buckets,
+      riskStudentCount: riskStudentIds.size,
+      assignmentStats,
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/analytics/student') {
+    const user = requireUser(req, res);
+    if (!user) return;
+
+    const mySubmissions = db.submissions.filter(s => s.studentId === user.id);
+    const submissionIds = mySubmissions.map(s => s.id);
+    const myGrades = db.grades.filter(g => submissionIds.includes(g.submissionId));
+    const myNotifications = db.notifications.filter(n => n.recipientId === user.id && !n.read);
+
+    const courseIds = new Set(db.assignments.filter(a => mySubmissions.some(s => s.assignmentId === a.id)).map(a => a.courseId));
+    const allAssignments = db.assignments.filter(a => a.courseId && courseIds.has(a.courseId) && a.status === 'published');
+    const pendingSubmit = allAssignments.filter(a => !mySubmissions.some(s => s.assignmentId === a.id));
+
+    const scores = myGrades.map(g => g.score).filter(s => typeof s === 'number');
+    const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length * 10) / 10 : 0;
+    const onTimeCount = mySubmissions.filter(s => s.status !== 'late').length;
+    const onTimeRate = mySubmissions.length > 0 ? Math.round((onTimeCount / mySubmissions.length) * 100) : 100;
+
+    // Submission history by date
+    const historyMap = {};
+    mySubmissions.forEach(s => {
+      const date = s.createdAt ? s.createdAt.slice(0, 10) : 'unknown';
+      historyMap[date] = (historyMap[date] || 0) + 1;
+    });
+    const submissionHistory = Object.entries(historyMap).map(([date, count]) => ({ date, count }));
+
+    return ok(res, {
+      enrolledCourses: courseIds.size,
+      pendingSubmissions: pendingSubmit.length,
+      pendingFeedback: myGrades.filter(g => g.feedback && g.feedback.length > 0).length,
+      unreadNotifications: myNotifications.length,
+      totalSubmissions: mySubmissions.length,
+      gradedCount: myGrades.length,
+      avgScore,
+      onTimeRate,
+      submissionHistory,
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/analytics/admin') {
+    const user = requireRole(req, res, ['admin']);
+    if (!user) return;
+
+    const now = new Date();
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const allStudents = users.filter(u => u.role === 'student').concat(db.registeredUsers.filter(u => u.role === 'student'));
+    const totalStudents = allStudents.length;
+    const totalAssignments = db.assignments.length;
+    const weeklyAssignments = db.assignments.filter(a => a.publishedAt && a.publishedAt >= weekAgo).length;
+    const totalSubmissions = db.submissions.length;
+    const lateSubmissions = db.submissions.filter(s => s.status === 'late').length;
+
+    // Course health: based on submission rate and average score
+    const courseStats = [];
+    const courseMap = {};
+    db.assignments.forEach(a => {
+      if (!courseMap[a.courseId]) courseMap[a.courseId] = { id: a.courseId, assignmentCount: 0 };
+      courseMap[a.courseId].assignmentCount++;
+    });
+
+    Object.keys(courseMap).forEach(cid => {
+      const submissions = db.submissions.filter(s => {
+        const assn = db.assignments.find(a => a.id === s.assignmentId);
+        return assn && assn.courseId === cid;
+      });
+      const grades = db.grades.filter(g => submissions.some(s => s.id === g.submissionId));
+      const courseTotalStudents = totalStudents;
+      const subRate = courseTotalStudents > 0 ? Math.round((new Set(submissions.map(s => s.studentId)).size / courseTotalStudents) * 100) : 0;
+      const gScores = grades.map(g => g.score).filter(s => typeof s === 'number');
+      const gAvg = gScores.length > 0 ? Math.round(gScores.reduce((a, b) => a + b, 0) / gScores.length * 10) / 10 : 0;
+      const health = Math.round((subRate * 0.6 + Math.min(gAvg, 100) * 0.4));
+      courseStats.push({ id: cid, assignmentCount: courseMap[cid].assignmentCount, submissionRate: subRate, avgScore: gAvg, health });
+    });
+
+    const healthyCourses = courseStats.filter(c => c.health >= 70).length;
+    const atRiskCourses = courseStats.filter(c => c.health < 70).length;
+    const avgHealth = courseStats.length > 0 ? Math.round(courseStats.reduce((a, b) => a + b.health, 0) / courseStats.length) : 0;
+
+    const submissionSuccessRate = totalSubmissions > 0 ? Math.round(((totalSubmissions - lateSubmissions) / totalSubmissions) * 100) : 100;
+
+    // Risk alerts
+    const lowSubmissionCourses = courseStats.filter(c => c.submissionRate < 50);
+    const pendingGradingCount = db.submissions.filter(s => {
+      return !db.grades.some(g => g.submissionId === s.id);
+    }).length;
+
+    return ok(res, {
+      activeCourses: Object.keys(courseMap).length,
+      totalStudents,
+      totalAssignments,
+      weeklyAssignments,
+      totalSubmissions,
+      lateSubmissions,
+      submissionSuccessRate,
+      atRiskCourses,
+      healthyCourses,
+      avgHealth,
+      pendingGradingCount,
+      courseStats,
+      lowSubmissionCourses: lowSubmissionCourses.map(c => c.id),
+    });
+  }
+
+  if (method === 'GET' && pathname.startsWith('/api/v1/analytics/assignment/')) {
+    const user = requireRole(req, res, ['teacher', 'admin']);
+    if (!user) return;
+    const parts = pathname.split('/');
+    const assignmentId = parts[parts.indexOf('assignment') + 1];
+    if (!assignmentId) return fail(res, 400, 'BAD_REQUEST', 'Assignment ID is required.');
+
+    const assignment = db.assignments.find(a => a.id === assignmentId);
+    if (!assignment) return fail(res, 404, 'NOT_FOUND', 'Assignment not found.');
+
+    const allStudents = users.filter(u => u.role === 'student').concat(db.registeredUsers.filter(u => u.role === 'student'));
+    const totalStudents = allStudents.length;
+    const submissions = db.submissions.filter(s => s.assignmentId === assignmentId);
+    const grades = db.grades.filter(g => submissions.some(s => s.id === g.submissionId));
+    const submittedCount = submissions.length;
+    const gradedCount = grades.length;
+    const scores = grades.map(g => g.score).filter(s => typeof s === 'number');
+    const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length * 10) / 10 : 0;
+    const maxScore = scores.length > 0 ? Math.max(...scores) : 0;
+    const minScore = scores.length > 0 ? Math.min(...scores) : 0;
+    const sortedScores = [...scores].sort((a, b) => a - b);
+    const median = sortedScores.length > 0 ? sortedScores[Math.floor(sortedScores.length / 2)] : 0;
+
+    const buckets = { '90-100': 0, '80-89': 0, '70-79': 0, '60-69': 0, '<60': 0 };
+    scores.forEach(s => { if (s >= 90) buckets['90-100']++; else if (s >= 80) buckets['80-89']++; else if (s >= 70) buckets['70-79']++; else if (s >= 60) buckets['60-69']++; else buckets['<60']++; });
+
+    const studentList = allStudents.map(stu => {
+      const sub = submissions.find(s => s.studentId === stu.id);
+      const grade = sub ? grades.find(g => g.submissionId === sub.id) : null;
+      return {
+        studentId: stu.id,
+        studentName: stu.name,
+        status: !sub ? 'missing' : grade ? 'graded' : 'submitted',
+        submittedAt: sub ? (sub.submittedAt || sub.createdAt) : null,
+        version: sub ? (sub.version || 'v1') : null,
+        score: grade ? grade.score : null,
+      };
+    });
+
+    return ok(res, {
+      assignmentId,
+      title: assignment.title,
+      totalStudents,
+      submittedCount,
+      gradedCount,
+      pendingGrading: submittedCount - gradedCount,
+      submissionRate: totalStudents > 0 ? Math.round((submittedCount / totalStudents) * 100) : 0,
+      avgScore,
+      maxScore,
+      minScore,
+      median,
+      scoreDistribution: buckets,
+      students: studentList,
+    });
+  }
+
+  // AI 初评建议
+  const aiSuggestionMatch = pathname.match(/^\/api\/v1\/submissions\/([^/]+)\/ai-suggestions$/);
+  if (aiSuggestionMatch && method === 'POST') {
+    const user = requireRole(req, res, ['teacher', 'admin']);
+    if (!user) return;
+    const submissionId = aiSuggestionMatch[1];
+    const submission = db.submissions.find(item => item.id === submissionId);
+    if (!submission) return fail(res, 404, 'NOT_FOUND', 'Submission not found.');
+
+    const body = await readJson(req);
+    const rubric = body.rubric || {};
+    const completeness = Number(rubric.completeness) || 0;
+    const usability = Number(rubric.usability) || 0;
+    const visual = Number(rubric.visual) || 0;
+    const totalMax = completeness + usability + visual;
+    if (totalMax <= 0) return fail(res, 400, 'VALIDATION_ERROR', 'rubric must have at least one non-zero dimension.');
+
+    // Generate AI score based on rubric weights and submission content
+    const noteLen = (submission.note || '').length;
+    const hasLink = !!(submission.link);
+    const effortScore = Math.min(1, (noteLen / 200) + (hasLink ? 0.2 : 0) + 0.3);
+    const completenessScore = Math.round(completeness * (0.5 + effortScore * 0.5));
+    const usabilityScore = Math.round(usability * (0.4 + effortScore * 0.6));
+    const visualScore = Math.round(visual * (0.45 + effortScore * 0.55));
+    let suggestedScore = completenessScore + usabilityScore + visualScore;
+    const jitter = Math.floor(Math.random() * 7) - 3;
+    suggestedScore = Math.max(0, Math.min(100, suggestedScore + jitter));
+
+    const comments = [];
+    if (completeness > 0) {
+      if (noteLen < 50) comments.push('建议补充更详细的说明');
+      else if (noteLen < 150) comments.push('结构基本完整，可补充异常场景');
+      else comments.push('结构完整，需求边界较清晰');
+    }
+    if (usability > 0) {
+      if (!hasLink) comments.push('建议补充作品链接以便评估可用性');
+      else comments.push('建议验证关键交互流程');
+    }
+    if (visual > 0) {
+      comments.push('建议补充视觉规范说明或截图');
+    }
+
+    const assignment = db.assignments.find(a => a.id === submission.assignmentId);
+    const aiRec = {
+      id: entityId('ai'),
+      submissionId: submission.id,
+      assignmentId: submission.assignmentId,
+      assignmentTitle: assignment?.title || 'Unknown',
+      suggestedScore,
+      comment: comments.join('；') || '报告整体符合要求，建议继续完善。',
+      rubric: { completeness, usability, visual },
+      requestedBy: user.id,
+      createdAt: new Date().toISOString(),
+    };
+    db.aiSuggestions.unshift(aiRec);
+    addAuditLog(user, 'request_ai_suggestion', 'submission', submission.id, `${assignment?.title || 'Submission'} · AI suggested ${suggestedScore}`);
+    saveDb();
+    return ok(res, aiRec);
   }
 
   return fail(res, 404, 'NOT_FOUND', 'API route not found.');

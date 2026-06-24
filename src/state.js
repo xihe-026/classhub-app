@@ -9,6 +9,10 @@ const defaultProductState = () => ({
   audit: [],
   aiSuggestions: [],
   publishedAssignments: 0,
+  teacherAnalytics: null,
+  studentAnalytics: null,
+  adminAnalytics: null,
+  assignmentAnalytics: {},
 });
 let productState = loadProductState();
 function loadProductState() {

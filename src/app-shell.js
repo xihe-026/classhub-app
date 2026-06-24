@@ -48,6 +48,10 @@
         .join(' / ');
       hint.innerHTML = `切换身份：${links}`;
     }
+    function showAssignmentDetail(id) {
+      currentAssignmentId = id;
+      go('assignmentDetail');
+    }
     function go(id) {
       const target = document.getElementById(id);
       const resolvedId = target ? id : defaultDashboardPage();
@@ -87,6 +91,40 @@
             saveProductState();
             renderPages();
             updateProductStateBadges();
+          }
+        }).catch(() => {});
+      }
+      // Analytics sync for Dashboard pages
+      if (pageId === 'teacherHome' && (role === 'teacher' || role === 'admin')) {
+        ProductStore.fetchTeacherAnalytics().then(result => {
+          if (result.mode === 'api' && currentPage === 'teacherHome') {
+            saveProductState();
+            renderPages();
+          }
+        }).catch(() => {});
+      }
+      if (pageId === 'studentHome' && (role === 'student')) {
+        ProductStore.fetchStudentAnalytics().then(result => {
+          if (result.mode === 'api' && currentPage === 'studentHome') {
+            saveProductState();
+            renderPages();
+          }
+        }).catch(() => {});
+      }
+      if (['adminHome', 'adminClasses', 'adminRisks'].includes(pageId) && role === 'admin') {
+        ProductStore.fetchAdminAnalytics().then(result => {
+          if (result.mode === 'api' && currentPage === pageId) {
+            saveProductState();
+            renderPages();
+          }
+        }).catch(() => {});
+      }
+      if (pageId === 'assignmentDetail' && (role === 'teacher' || role === 'admin')) {
+        const aid = currentAssignmentId || 'assignment_001';
+        ProductStore.fetchAssignmentScoreDistribution(aid).then(result => {
+          if (result.mode === 'api' && currentPage === 'assignmentDetail') {
+            saveProductState();
+            renderPages();
           }
         }).catch(() => {});
       }

@@ -270,21 +270,45 @@
     function flagPeerReviewIssue() {
       toast('已标记该互评为需老师复核', 'warning');
     }
-    function runAiGrading() {
-      toast('AI 初评已生成：建议 88 分，等待老师确认', 'success');
+    async function runAiGrading() {
+      const submissionId = window._gradingTargetSubmissionId;
+      if (!submissionId) { toast('请先在评分页选择一份提交再使用 AI 批改', 'warning'); return; }
+      const completeness = parseInt(document.getElementById('rubricCompleteness')?.value || 40, 10);
+      const usability = parseInt(document.getElementById('rubricUsability')?.value || 35, 10);
+      const visual = parseInt(document.getElementById('rubricVisual')?.value || 25, 10);
+      const rubric = { completeness, usability, visual };
+      const result = await ProductStore.addAiSuggestion(submissionId, rubric);
+      if (result.mode === 'api' && result.suggestion) {
+        const s = result.suggestion;
+        const statNumbers = document.querySelectorAll('#aiGrading .card .stat-number');
+        if (statNumbers[0]) statNumbers[0].textContent = s.suggestedScore;
+        if (statNumbers[1]) statNumbers[1].textContent = '3';
+        saveProductState();
+        renderPages();
+        toast(`AI 初评已生成：建议 ${s.suggestedScore} 分，等待老师确认`, 'success');
+      } else {
+        toast('AI 初评请求失败，请检查网络连接后重试', 'error');
+      }
     }
     function applyAiSuggestion() {
-      const completeness = document.getElementById('rubricCompleteness');
-      const usability = document.getElementById('rubricUsability');
-      const visual = document.getElementById('rubricVisual');
+      const latest = ProductStore.getLatestAiSuggestion();
+      const completenessEl = document.getElementById('rubricCompleteness');
+      const usabilityEl = document.getElementById('rubricUsability');
+      const visualEl = document.getElementById('rubricVisual');
       const comment = document.getElementById('teacherComment');
-      if (completeness) completeness.value = 34;
-      if (usability) usability.value = 31;
-      if (visual) visual.value = 23;
-      if (comment) comment.value = 'AI 建议：报告结构完整，需求边界较清晰；建议补充异常场景、验收标准和数据字段说明。老师已确认后发布。';
-      const suggestedScore = document.getElementById('rubricTotal') ? updateRubricTotal() : 88;
+      if (latest && latest.rubric) {
+        if (completenessEl) completenessEl.value = Math.round(latest.rubric.completeness * (latest.suggestedScore / 100));
+        if (usabilityEl) usabilityEl.value = Math.round(latest.rubric.usability * (latest.suggestedScore / 100));
+        if (visualEl) visualEl.value = Math.round(latest.rubric.visual * (latest.suggestedScore / 100));
+      } else {
+        if (completenessEl) completenessEl.value = 34;
+        if (usabilityEl) usabilityEl.value = 31;
+        if (visualEl) visualEl.value = 23;
+      }
+      if (comment) comment.value = latest?.comment || 'AI 建议：报告结构完整，需求边界较清晰；建议补充异常场景、验收标准和数据字段说明。老师已确认后发布。';
+      const suggestedScore = document.getElementById('rubricTotal') ? updateRubricTotal() : (latest?.suggestedScore || 88);
       ProductStore.addAiSuggestion(createAiSuggestion({ suggestedScore }));
-      addProductAudit('采纳 AI 建议', '需求分析报告');
+      addProductAudit('采纳 AI 建议', latest?.assignmentTitle || '需求分析报告');
       saveProductState();
       renderPages();
       toast('已采纳 AI 建议并写入 Rubric 评分区', 'success');
@@ -349,7 +373,7 @@
       const link = escapeHtml(s.link || '未填写链接');
       const note = escapeHtml(s.note || '无说明');
       const time = formatProductTime(s.submittedAt);
-      panel.innerHTML = `<span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${name} · ${title}</h3><p class="desc">v${s.version} · ${time}。老师先核对内容、版本和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>需求覆盖 40%</h3><input id="rubricCoverage" class="field" type="number" min="0" max="40" value="0"></div><div class="card"><h3>流程清晰度 35%</h3><input id="rubricClarity" class="field" type="number" min="0" max="35" value="0"></div><div class="card"><h3>表达规范性 25%</h3><input id="rubricExpression" class="field" type="number" min="0" max="25" value="0"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${submissionId}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div>`;
+      panel.innerHTML = `<span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${name} · ${title}</h3><p class="desc">v${s.version} · ${time}。老师先核对内容、版本和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>完整性 40 分</h3><input id="rubricCompleteness" class="field" type="number" min="0" max="40" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>可用性 35 分</h3><input id="rubricUsability" class="field" type="number" min="0" max="35" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>表达规范性 25 分</h3><input id="rubricVisual" class="field" type="number" min="0" max="25" value="0" oninput="updateRubricTotal()"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${submissionId}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div>`;
       window._gradingTargetSubmissionId = submissionId;
       panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -367,9 +391,9 @@
       toast('已打开学生文档链接', 'success');
     }
     async function publishGradeFromPage(submissionId) {
-      const coverage = parseInt(document.getElementById('rubricCoverage')?.value || 0, 10);
-      const clarity = parseInt(document.getElementById('rubricClarity')?.value || 0, 10);
-      const expression = parseInt(document.getElementById('rubricExpression')?.value || 0, 10);
+      const coverage = parseInt(document.getElementById('rubricCompleteness')?.value || 0, 10);
+      const clarity = parseInt(document.getElementById('rubricUsability')?.value || 0, 10);
+      const expression = parseInt(document.getElementById('rubricVisual')?.value || 0, 10);
       const total = coverage + clarity + expression;
       if (total === 0) { toast('请至少填写一项 Rubric 分数'); return; }
       const comment = document.getElementById('teacherComment')?.value || '';

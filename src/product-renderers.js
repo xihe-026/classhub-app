@@ -82,7 +82,7 @@
         const badgeText = status === 'graded' ? '已评分' : status === 'submitted' ? '已提交' : status === 'closed' ? '已截止' : '待提交';
         let action;
         if (isTeacher) {
-          action = `<div class="row-actions"><button class="btn btn-primary" onclick="go('assignmentDetail')">查看详情</button><button class="btn btn-secondary" onclick="go('grade')">查看提交</button></div>`;
+          action = `<div class="row-actions"><button class="btn btn-primary" onclick="showAssignmentDetail('${item.id}')">查看详情</button><button class="btn btn-secondary" onclick="go('grade')">查看提交</button></div>`;
         } else if (status === 'graded') {
           action = '<button class="btn btn-secondary" onclick="go(\'feedback\')">查看反馈</button>';
         } else {
@@ -143,8 +143,13 @@
       const grade = latestGrade();
       const peerDone = productState.peerReviews.filter(item => item.status === 'done').length;
       const unread = productState.notifications.filter(item => (item.role === 'student' || item.role === 'all') && !item.read).length;
+      const analytics = productState.studentAnalytics;
       const submissionBadge = submission ? '<span class="badge success">已提交</span>' : '<span class="badge warning">待提交</span>';
       const gradeBadge = grade ? `<span class="badge success">${grade.score} / 100</span>` : '<span class="badge neutral">待评分</span>';
+      const enrolledCourses = analytics ? analytics.enrolledCourses : 3;
+      const pendingSubmissions = analytics ? analytics.pendingSubmissions : (submission ? 0 : 1);
+      const pendingFeedback = analytics ? analytics.pendingFeedback : (grade ? 0 : 1);
+      const onTimeRate = analytics ? analytics.onTimeRate : 94;
       return `
         ${hero(submission ? '当前作业已提交，等待后续反馈' : '今天最重要的一件事：完成《需求分析报告》提交', '首页按学生今天需要处理的事情排序：提交状态、成绩反馈、互评任务和通知都会随操作更新。', '学生工作台', '<button class="btn btn-primary" onclick="go(\'submit\')">去提交作业</button><button class="btn btn-secondary" onclick="go(\'feedback\')">查看最新反馈</button>')}
         <div class="section-head"><div><h2>我的待办</h2><p>把提交、评分和互评状态放在首屏，减少漏交和漏看反馈。</p></div><button class="btn btn-ghost" onclick="go('assignments')">查看全部作业</button></div>
@@ -154,7 +159,7 @@
           <div class="card interactive"><div class="icon-box">${icon.check}</div><h3>成绩反馈</h3><p class="desc">${grade ? `${gradeSourceLabel(grade.source)} · ${formatProductTime(grade.publishedAt)}` : '老师发布后会在这里出现。'}</p><div class="progress"><span style="width:${grade ? 100 : 0}%"></span></div><div style="margin-top:16px">${gradeBadge}</div></div>
         </div>
         <div class="section-head"><div><h2>课程提交与反馈</h2><p>从提交到评分、互评和通知，形成学生自己的学习记录。</p></div></div>
-        <div class="grid grid-4"><div class="card"><div class="stat-number">${productState.submissions.length}</div><div class="stat-label">提交版本</div></div><div class="card"><div class="stat-number">${productState.grades.length}</div><div class="stat-label">成绩反馈</div></div><div class="card"><div class="stat-number">${peerDone}</div><div class="stat-label">互评完成</div></div><div class="card card-blue"><div class="stat-number">${unread}</div><div class="stat-label">未读通知</div></div></div>
+        <div class="grid grid-4"><div class="card"><div class="stat-number">${enrolledCourses}</div><div class="stat-label">已加入课程</div></div><div class="card"><div class="stat-number">${pendingSubmissions}</div><div class="stat-label">待提交作业</div></div><div class="card"><div class="stat-number">${pendingFeedback}</div><div class="stat-label">待查看反馈</div></div><div class="card card-blue"><div class="stat-number">${onTimeRate}%</div><div class="stat-label">按时提交率</div></div></div>
         <div class="split"><div class="card"><h3>最近提交</h3><div class="list" style="margin-top:16px">${submission ? renderProductSubmissionRows() : emptyState('暂无提交记录', '提交作业后，最新版本会显示在这里。', '<button class="btn btn-secondary" onclick="go(\'submit\')">去提交</button>')}</div></div><aside class="card card-blue"><h3>最新反馈</h3><div class="comment-box" style="margin-top:12px">${grade ? `${grade.score} / 100<br/>${escapeHtml(grade.comment || '老师已发布成绩。')}` : '暂无成绩反馈。老师发布后会同步到这里和通知中心。'}</div><button class="btn btn-dark" style="margin-top:16px" onclick="go('feedback')">查看反馈</button></aside></div>`;
     }
     function renderProductTeacherHome() {
@@ -163,23 +168,34 @@
       const pendingGrades = Math.max(0, submitted - graded);
       const peerDone = productState.peerReviews.filter(item => item.status === 'done').length;
       const aiPending = productState.aiSuggestions.length;
+      const analytics = productState.teacherAnalytics;
+      const courseCount = analytics ? 1 : 4;
+      const studentCount = analytics ? analytics.totalStudents : 126;
+      const pendingGradingCount = analytics ? analytics.pendingGrading : pendingGrades;
+      const gradingRate = analytics ? (analytics.gradedCount > 0 ? Math.round((analytics.gradedCount / (analytics.submittedCount || 1)) * 100) : 76) : (submitted ? Math.round((graded / submitted) * 100) : 76);
+      const analyticsAvgScore = analytics ? analytics.avgScore : '--';
+      const analyticsRiskCount = analytics ? analytics.riskStudentCount : '--';
       return `
         ${hero('用一个清晰工作台，掌握课程、提交和待评分', '老师/助教首页强调效率：快速建课、发布作业、查看提交、进入评分，并把 AI 建议和互评完成情况集中呈现。', '老师 / 助教工作台', '<button class="btn btn-primary" onclick="go(\'create\')">创建课程 / 发布作业</button><button class="btn btn-secondary" onclick="go(\'grade\')">处理待评分</button>')}
         <div class="section-head"><div><h2>课程教学概览</h2><p>先看提交、待评分、AI 建议和互评完成情况，再进入具体处理。</p></div></div>
-        <div class="grid grid-4"><div class="card"><div class="stat-number">4</div><div class="stat-label">负责 / 协助课程</div></div><div class="card"><div class="stat-number">${submitted}</div><div class="stat-label">学生提交</div></div><div class="card card-blue"><div class="stat-number">${pendingGrades}</div><div class="stat-label">待评分提交</div></div><div class="card"><div class="stat-number">${submitted ? Math.round((graded / submitted) * 100) : 76}%</div><div class="stat-label">当前作业评分率</div></div></div>
-        <div class="split"><div class="card"><h3>待处理队列</h3><div class="list" style="margin-top:16px"><div class="assignment-row"><div><div class="row-title">学生提交</div><div class="meta"><span>${submitted} 个提交版本</span><span class="badge ${pendingGrades ? 'warning' : 'success'}">${pendingGrades ? `${pendingGrades} 个待评分` : '已处理'}</span></div></div><button class="btn btn-secondary" onclick="go('grade')">进入评分</button></div><div class="assignment-row"><div><div class="row-title">AI 辅助批改建议</div><div class="meta"><span>${aiPending} 条建议记录</span><span class="badge warning">需老师确认</span></div></div><button class="btn btn-secondary" onclick="go('aiGrading')">查看 AI 建议</button></div><div class="assignment-row"><div><div class="row-title">互评完成情况</div><div class="meta"><span>已完成 ${peerDone} 项互评</span><span class="badge ${peerDone ? 'success' : 'warning'}">${peerDone ? '有记录' : '待推进'}</span></div></div><button class="btn btn-secondary" onclick="go('peerAssign')">查看互评</button></div></div></div><aside class="card card-blue"><h3>最新学生提交</h3><div class="comment-box" style="margin-top:12px">${latestSubmission() ? `${escapeHtml(latestSubmission().assignmentTitle)}<br/>v${latestSubmission().version} · ${formatProductTime(latestSubmission().submittedAt)}<br/>${escapeHtml(latestSubmission().link)}` : '暂无新的学生提交。'}</div><button class="btn btn-dark" style="margin-top:16px" onclick="go('grade')">处理提交</button></aside></div>`;
+        <div class="grid grid-4"><div class="card"><div class="stat-number">${courseCount}</div><div class="stat-label">负责 / 协助课程</div></div><div class="card"><div class="stat-number">${studentCount}</div><div class="stat-label">课程成员</div></div><div class="card card-blue"><div class="stat-number">${pendingGradingCount}</div><div class="stat-label">待评分提交</div></div><div class="card"><div class="stat-number">${gradingRate}%</div><div class="stat-label">当前作业评分率</div></div></div>
+        <div class="split"><div class="card"><h3>待处理队列</h3><div class="list" style="margin-top:16px"><div class="assignment-row"><div><div class="row-title">学生提交</div><div class="meta"><span>${analytics ? `${analytics.submittedCount} 个提交版本` : `${submitted} 个提交版本`}</span><span class="badge ${pendingGradingCount ? 'warning' : 'success'}">${pendingGradingCount ? `${pendingGradingCount} 个待评分` : '已处理'}</span></div></div><button class="btn btn-secondary" onclick="go('grade')">进入评分</button></div><div class="assignment-row"><div><div class="row-title">AI 辅助批改建议</div><div class="meta"><span>${aiPending} 条建议记录</span><span class="badge warning">需老师确认</span></div></div><button class="btn btn-secondary" onclick="go('aiGrading')">查看 AI 建议</button></div><div class="assignment-row"><div><div class="row-title">互评完成情况</div><div class="meta"><span>已完成 ${peerDone} 项互评</span><span class="badge ${peerDone ? 'success' : 'warning'}">${peerDone ? '有记录' : '待推进'}</span></div></div><button class="btn btn-secondary" onclick="go('peerAssign')">查看互评</button></div></div></div><aside class="card card-blue"><h3>课程数据分析看板</h3>${analytics ? `<div class="grid grid-2" style="margin-top:8px;gap:8px"><div class="card" style="padding:10px"><div class="stat-number" style="font-size:22px">${analyticsAvgScore}</div><div class="stat-label">平均分</div></div><div class="card" style="padding:10px"><div class="stat-number" style="font-size:22px">${analytics.scoreDistribution ? analytics.scoreDistribution['90-100'] : 0}</div><div class="stat-label">90分以上</div></div><div class="card" style="padding:10px"><div class="stat-number" style="font-size:22px">${analyticsRiskCount}</div><div class="stat-label">需关注学生</div></div><div class="card" style="padding:10px"><div class="stat-number" style="font-size:22px">${analytics.submissionRate}%</div><div class="stat-label">提交率</div></div></div>` : `<div class="comment-box" style="margin-top:12px">${latestSubmission() ? `${escapeHtml(latestSubmission().assignmentTitle)}<br/>v${latestSubmission().version} · ${formatProductTime(latestSubmission().submittedAt)}<br/>${escapeHtml(latestSubmission().link)}` : '暂无新的学生提交。'}</div>`}<button class="btn btn-dark" style="margin-top:16px" onclick="go('grade')">处理提交</button></aside></div>`;
     }
     function renderProductAdminHome() {
       const auditTotal = productState.audit.length;
       const notices = productState.notifications.length;
       const activeEvents = auditTotal + notices;
-      const riskCount = productState.audit.filter(item => item.action.includes('归档') || item.action.includes('发布成绩') || item.action.includes('AI')).length;
+      const analytics = productState.adminAnalytics;
+      const activeCourses = analytics ? analytics.activeCourses : 32;
+      const weeklyAssignments = analytics ? analytics.weeklyAssignments : productState.publishedAssignments;
+      const atRiskCount = analytics ? analytics.atRiskCourses : 4;
+      const successRate = analytics ? analytics.submissionSuccessRate : 91;
       const adminRows = productState.audit.length ? renderProductAuditLogs().rows : `<div class="assignment-row"><div><div class="row-title">暂无新的高影响操作</div><div class="meta"><span>发布、评分、互评和 AI 确认后会进入审计日志。</span><span class="badge success">正常</span></div></div><button class="btn btn-secondary" onclick="go('adminAuditLogs')">查看日志</button></div>`;
       return `
         ${hero('平台管理总览', '管理员端不参与具体作业批改，重点看全局运营：活跃事件、异常风险、通知流转和平台规则。', '管理员工作台', '<button class="btn btn-primary" onclick="go(\'adminRisks\')">处理风险预警</button><button class="btn btn-secondary" onclick="go(\'adminClasses\')">查看班级治理</button>')}
-        <div class="section-head"><div><h2>课程平台关键指标</h2><p>管理员先看全局健康度，再下钻到班级、用户或规则配置。</p></div></div>
-        <div class="grid grid-4 admin-kpi-grid"><div class="card"><div class="stat-number">32</div><div class="stat-label">活跃课程</div></div><div class="card"><div class="stat-number">${productState.publishedAssignments}</div><div class="stat-label">本地发布作业</div></div><div class="card card-blue"><div class="stat-number">${riskCount}</div><div class="stat-label">高影响事件</div></div><div class="card"><div class="stat-number">${activeEvents}</div><div class="stat-label">业务事件</div></div></div>
-        <div class="split content-stack admin-overview-split"><div class="card"><h3>运营动态</h3><div class="list" style="margin-top:16px">${adminRows}</div></div><aside class="card card-blue"><h3>平台治理提醒</h3><div class="comment-box" style="margin-top:12px">当前本地业务事件 ${activeEvents} 条，审计日志 ${auditTotal} 条，通知 ${notices} 条。管理员可从风险和审计页继续下钻。</div><button class="btn btn-dark" style="margin-top:16px" onclick="go('adminAuditLogs')">查看审计日志</button></aside></div>`;
+        <div class="section-head"><div><h2>平台关键指标</h2><p>管理员先看全局健康度，再下钻到班级、用户或规则配置。</p></div></div>
+        <div class="grid grid-4 admin-kpi-grid"><div class="card"><div class="stat-number">${activeCourses}</div><div class="stat-label">活跃课程</div></div><div class="card"><div class="stat-number">${weeklyAssignments}</div><div class="stat-label">本周作业发布</div></div><div class="card card-blue"><div class="stat-number">${atRiskCount}</div><div class="stat-label">异常班级</div></div><div class="card"><div class="stat-number">${successRate}%</div><div class="stat-label">平台提交成功率</div></div></div>
+        <div class="split content-stack admin-overview-split"><div class="card"><h3>运营动态</h3><div class="list" style="margin-top:16px">${adminRows}</div></div><aside class="card card-blue"><h3>平台治理提醒</h3><div class="comment-box" style="margin-top:12px">${analytics ? `当前活跃课程 ${activeCourses} 门，健康课程 ${analytics.healthyCourses} 门，异常班级 ${atRiskCount} 个，平均健康分 ${analytics.avgHealth}。审计日志 ${auditTotal} 条，通知 ${notices} 条。` : `当前本地业务事件 ${activeEvents} 条，审计日志 ${auditTotal} 条，通知 ${notices} 条。管理员可从风险和审计页继续下钻。`}</div><button class="btn btn-dark" style="margin-top:16px" onclick="go('adminAuditLogs')">查看审计日志</button></aside></div>`;
     }
     function renderProductGradePage() {
       const submissions = productState.submissions;
@@ -216,9 +232,72 @@
         <div class="grid grid-4"><div class="card"><div class="stat-number">${pendingCount}</div><div class="stat-label">当前待评分</div></div><div class="card"><div class="stat-number">${avgScore}</div><div class="stat-label">平均分</div></div><div class="card"><div class="stat-number">${maxScore} / ${minScore}</div><div class="stat-label">最高分 / 最低分</div></div><div class="card card-blue"><div class="stat-number">${submissions.length}</div><div class="stat-label">提交总数</div></div></div>
         <div class="section-head"><div><h2>待评分统计</h2><p>先看整体提交量和评分进度，再逐份打分。</p></div></div>
         <div class="tabs"><button id="gradingFilterAll" class="tab-pill active" data-grading-status="all" onclick="filterGrading('all')">全部 ${submissions.length}</button><button class="tab-pill" data-grading-status="pending" onclick="filterGrading('pending')">未评分 ${pendingCount}</button><button class="tab-pill" data-grading-status="graded" onclick="filterGrading('graded')">已评分 ${gradedCount}</button></div>
-        <div class="split"><div><div class="card"><h3>提交队列</h3><div class="list" style="margin-top:16px">${queueRows}</div><div id="gradingEmptyState" style="display:none">${emptyState('没有匹配的提交', '切换到「全部」查看当前作业的所有提交。')}</div></div></div><div class="card content-stack"><h3>提交材料</h3><div class="comment-box" style="margin-top:16px">学生：${detailStudent}<br/>文档链接：${detailLink}<br/>说明：${detailNote}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="openStudentDocumentLink()">打开文档链接</button><button class="btn btn-ghost" onclick="go('assignments')">查看作业要求</button></div></div><div id="submissionReviewPanel" class="card content-stack"><span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${detailStudent} · ${detailTitle}</h3><p class="desc">${detailVersion} · ${detailTime}。老师先核对报告内容、版本、风险和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>需求覆盖 40%</h3><input class="field" type="number" min="0" max="40" value="0"></input></div><div class="card"><h3>流程清晰度 35%</h3><input class="field" type="number" min="0" max="35" value="0"></input></div><div class="card"><h3>表达规范性 25%</h3><input class="field" type="number" min="0" max="25" value="0"></input></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage()">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div></div></div>`;
+        <div class="split"><div><div class="card"><h3>提交队列</h3><div class="list" style="margin-top:16px">${queueRows}</div><div id="gradingEmptyState" style="display:none">${emptyState('没有匹配的提交', '切换到「全部」查看当前作业的所有提交。')}</div></div></div><div class="card content-stack"><h3>提交材料</h3><div class="comment-box" style="margin-top:16px">学生：${detailStudent}<br/>文档链接：${detailLink}<br/>说明：${detailNote}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="openStudentDocumentLink()">打开文档链接</button><button class="btn btn-ghost" onclick="go('assignments')">查看作业要求</button></div></div><div id="submissionReviewPanel" class="card content-stack"><span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${detailStudent} · ${detailTitle}</h3><p class="desc">${detailVersion} · ${detailTime}。老师先核对报告内容、版本、风险和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>完整性 40 分</h3><input id="rubricCompleteness" class="field" type="number" min="0" max="40" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>可用性 35 分</h3><input id="rubricUsability" class="field" type="number" min="0" max="35" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>表达规范性 25 分</h3><input id="rubricVisual" class="field" type="number" min="0" max="25" value="0" oninput="updateRubricTotal()"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${firstSubmission ? firstSubmission.id : ''}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div></div></div>`;
     }
 
+    function hydrateAssignmentDetail() {
+      if (role !== 'teacher' && role !== 'admin') return;
+      const analytics = (productState.assignmentAnalytics || {})[currentAssignmentId || 'assignment_001'];
+      if (!analytics) return;
+      // Update KPI cards
+      const panels = document.querySelectorAll('#assignmentDetail .card .stat-number');
+      // KPI layout: totalStudents, submittedCount, gradedCount, avgScore
+      const kpiValues = [
+        analytics.totalStudents,
+        analytics.submittedCount,
+        analytics.gradedCount,
+        analytics.avgScore
+      ];
+      panels.forEach((el, i) => {
+        if (i < kpiValues.length) {
+          const suffix = i === 0 ? '' : i === 1 ? ` <span style="font-size:14px;color:#888">${analytics.submissionRate}%</span>` : i === 2 ? ` <span style="font-size:14px;color:#888">${analytics.gradedCount > 0 ? Math.round(analytics.gradedCount / (analytics.totalStudents || 1) * 100) : 0}%</span>` : ` / 100`;
+          el.innerHTML = kpiValues[i] + suffix;
+        }
+      });
+      // Update max/min/median cards
+      const scoreCards = document.querySelectorAll('#assignmentDetail .grid.grid-3 .card .stat-number');
+      if (scoreCards.length >= 3) {
+        scoreCards[0].textContent = analytics.maxScore;
+        scoreCards[1].textContent = analytics.minScore;
+        scoreCards[2].textContent = `${analytics.median} / 100`;
+      }
+      // Update score distribution bars
+      if (analytics.scoreDistribution) {
+        const dist = analytics.scoreDistribution;
+        const barRows = document.querySelectorAll('#gradeDistChart .bar-row');
+        const keys = ['90-100', '80-89', '70-79', '60-69', '<60'];
+        const totalGraded = analytics.gradedCount || 1;
+        barRows.forEach((row, i) => {
+          if (i < keys.length) {
+            const count = dist[keys[i]] || 0;
+            const pct = Math.round((count / totalGraded) * 100);
+            const fill = row.querySelector('.bar-fill');
+            const countEl = row.querySelector('.bar-count');
+            if (fill) fill.style.width = pct + '%';
+            if (countEl) countEl.textContent = count + '人';
+          }
+        });
+      }
+      // Update student submission list
+      if (analytics.students) {
+        const listParent = document.querySelector('#assignmentDetail [data-grade-submission]')?.parentElement;
+        if (listParent) {
+          listParent.innerHTML = analytics.students.map(stu => {
+            const statusBadge = stu.status === 'graded'
+              ? `<span class="badge success">${stu.score}分</span>`
+              : stu.status === 'submitted'
+                ? '<span class="badge warning">待评分</span>'
+                : '<span class="badge neutral">缺交</span>';
+            const actionBtn = stu.status === 'graded'
+              ? `<button class="btn btn-ghost" onclick="go('grade')">查看详情</button>`
+              : stu.status === 'submitted'
+                ? `<button class="btn btn-primary" onclick="go('grade')">去评分</button>`
+                : `<button class="btn btn-secondary" onclick="toast('已发送提醒给${stu.studentName}')">发送提醒</button>`;
+            return `<div class="assignment-row" data-grade-submission data-status="${stu.status}"><div><div class="row-title">${stu.studentName}</div><div class="meta"><span>${stu.submittedAt ? `提交时间：${new Date(stu.submittedAt).toLocaleString('zh-CN')}` : '未提交'}</span><span>${stu.version || '--'}</span>${statusBadge}</div></div>${actionBtn}</div>`;
+          }).join('');
+        }
+      }
+    }
     function hydrateProductizedPages() {
       const studentHome = document.getElementById('studentHome');
       if (studentHome) studentHome.innerHTML = renderProductStudentHome();
@@ -226,6 +305,7 @@
       if (teacherHome) teacherHome.innerHTML = renderProductTeacherHome();
       const adminHome = document.getElementById('adminHome');
       if (adminHome) adminHome.innerHTML = renderProductAdminHome();
+      hydrateAssignmentDetail();
       const submissionsPage = document.getElementById('mySubmissions');
       if (submissionsPage) submissionsPage.innerHTML = renderProductSubmissionsPage();
       const feedbackPage = document.getElementById('feedback');

@@ -329,9 +329,34 @@ const ProductStore = {
     }
   },
 
-  addAiSuggestion(aiSuggestion) {
-    productState.aiSuggestions.unshift(aiSuggestion);
-    return aiSuggestion;
+  async addAiSuggestion(submissionIdOrObj, rubric) {
+    if (typeof submissionIdOrObj === 'object') {
+      // Legacy call: addAiSuggestion({suggestedScore, assignmentTitle, ...})
+      productState.aiSuggestions.unshift(submissionIdOrObj);
+      return { suggestion: submissionIdOrObj, mode: 'local' };
+    }
+    try {
+      await this.ensureSession('teacher');
+      const result = await apiRequest(`/submissions/${submissionIdOrObj}/ai-suggestions`, {
+        method: 'POST',
+        body: JSON.stringify({ rubric }),
+      });
+      const mapped = {
+        id: result.id,
+        submissionId: result.submissionId,
+        assignmentId: result.assignmentId,
+        assignmentTitle: result.assignmentTitle,
+        suggestedScore: result.suggestedScore,
+        comment: result.comment,
+        rubric: result.rubric,
+        createdAt: Date.parse(result.createdAt),
+      };
+      productState.aiSuggestions.unshift(mapped);
+      return { suggestion: mapped, mode: 'api' };
+    } catch (error) {
+      console.warn('addAiSuggestion API failed', error);
+      return { suggestion: null, mode: 'local', error };
+    }
   },
 
   getLatestAiSuggestion() {
@@ -383,6 +408,52 @@ const ProductStore = {
       return { logs: productState.audit, mode: 'api' };
     } catch (error) {
       return { logs: productState.audit, mode: 'local', error };
+    }
+  },
+
+  async fetchTeacherAnalytics(courseId) {
+    try {
+      await this.ensureSession('teacher');
+      const query = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
+      const result = await apiRequest(`/analytics/teacher${query}`);
+      productState.teacherAnalytics = result;
+      return { data: result, mode: 'api' };
+    } catch (error) {
+      return { data: null, mode: 'local', error };
+    }
+  },
+
+  async fetchStudentAnalytics() {
+    try {
+      await this.ensureSession('student');
+      const result = await apiRequest('/analytics/student');
+      productState.studentAnalytics = result;
+      return { data: result, mode: 'api' };
+    } catch (error) {
+      return { data: null, mode: 'local', error };
+    }
+  },
+
+  async fetchAdminAnalytics() {
+    try {
+      await this.ensureSession('admin');
+      const result = await apiRequest('/analytics/admin');
+      productState.adminAnalytics = result;
+      return { data: result, mode: 'api' };
+    } catch (error) {
+      return { data: null, mode: 'local', error };
+    }
+  },
+
+  async fetchAssignmentScoreDistribution(assignmentId) {
+    try {
+      await this.ensureSession('teacher');
+      const result = await apiRequest(`/analytics/assignment/${assignmentId}`);
+      productState.assignmentAnalytics = productState.assignmentAnalytics || {};
+      productState.assignmentAnalytics[assignmentId] = result;
+      return { data: result, mode: 'api' };
+    } catch (error) {
+      return { data: null, mode: 'local', error };
     }
   },
 };
