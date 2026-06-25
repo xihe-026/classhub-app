@@ -42,8 +42,11 @@ ClassHub 是一个课程作业全流程协作平台，覆盖发布、提交、�
 ```
 classhub-app/
   index.html                前端入口（SPA）
+  start.bat                 一键启动脚本
   server.js                 后端服务（Node.js，纯原生无框架）
   package.json              npm 脚本
+  data/
+    classhub-db.json        运行时数据库（用户/作业/提交/评分/互评/AI建议）
   src/
     app.js                  全局状态和初始化
     app-auth.js             登录/注册鉴权
@@ -234,10 +237,10 @@ http://127.0.0.1:4173/api/v1/health
 
 ## 数据存储
 
-运行时数据存储在：
+运行时数据存储在项目内 `data/` 目录：
 
 ```
-E:\WorkBuddy\2026-05-31-10-47-40\classhub-data\classhub-db.json
+D:\codex\codex_scl\classhub-app\data\classhub-db.json
 ```
 
 可通过环境变量覆盖：
@@ -246,6 +249,10 @@ E:\WorkBuddy\2026-05-31-10-47-40\classhub-data\classhub-db.json
 $env:CLASSHUB_DATA_DIR="D:\custom-data"
 node server.js
 ```
+
+## 一键启动
+
+双击项目根目录 `start.bat`，自动清理端口、启动服务器并打开浏览器。
 
 ## 测试
 

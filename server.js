@@ -5,7 +5,7 @@ const path = require('path');
 const root = __dirname;
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
-const dataDir = process.env.CLASSHUB_DATA_DIR || 'E:\\WorkBuddy\\2026-05-31-10-47-40\\classhub-data';
+const dataDir = process.env.CLASSHUB_DATA_DIR || path.join(root, 'data');
 const dataFile = path.join(dataDir, 'classhub-db.json');
 
 const types = {
