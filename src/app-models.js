@@ -18,8 +18,8 @@ function createAuditLog({ actor, action, target, createdAt = Date.now() }) {
   return { id: productId('audit'), actor, action, target, createdAt };
 }
 
-function createSubmission({ assignmentTitle = ASSIGNMENT.title, link = '', note = '', version = 1, status = 'submitted', submittedAt = Date.now(), studentName = CURRENT_USER.studentName }) {
-  return { id: productId('submission'), assignmentTitle, link, note, version, status, submittedAt, studentName };
+function createSubmission({ assignmentTitle = ASSIGNMENT.title, link = '', note = '', files = [], version = 1, status = 'submitted', submittedAt = Date.now(), studentName = CURRENT_USER.studentName }) {
+  return { id: productId('submission'), assignmentTitle, link, note, files, version, status, submittedAt, studentName };
 }
 
 function createPeerReview({ assignmentTitle = ASSIGNMENT.title, revieweeName = '陈明', score = 84, comment = '', status = 'done', submittedAt = Date.now() }) {

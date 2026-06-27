@@ -1,12 +1,15 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const formidableLib = require('formidable');
+const formidable = formidableLib.formidable || formidableLib;
 
 const root = __dirname;
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
 const dataDir = process.env.CLASSHUB_DATA_DIR || path.join(root, 'data');
 const dataFile = path.join(dataDir, 'classhub-db.json');
+const uploadsDir = path.join(root, 'uploads');
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -90,6 +93,11 @@ function send(res, code, body, type = 'text/plain; charset=utf-8') {
 
 function sendJson(res, code, payload) {
   send(res, code, JSON.stringify(payload, null, 2), 'application/json; charset=utf-8');
+}
+
+function noContent(res) {
+  res.writeHead(204);
+  res.end();
 }
 
 function ok(res, data) {
@@ -300,7 +308,8 @@ async function handleApi(req, res, url) {
     const body = await readJson(req);
     const link = (body.link || '').trim();
     const note = (body.note || '').trim();
-    if (!link && !note) return fail(res, 400, 'VALIDATION_ERROR', 'link or note is required.');
+    const files = Array.isArray(body.files) ? body.files : [];
+    if (!link && !note && !files.length) return fail(res, 400, 'VALIDATION_ERROR', 'link, note, or files is required.');
     if (link && !/^https?:\/\/.+/.test(link)) return fail(res, 400, 'VALIDATION_ERROR', 'link must start with http:// or https://.');
 
     const ownSubmissions = db.submissions.filter(item => item.assignmentId === assignmentId && item.studentId === user.id);
@@ -311,6 +320,7 @@ async function handleApi(req, res, url) {
       studentId: user.id,
       link,
       note,
+      files,
       version: nextVersion,
       status: 'submitted',
       submittedAt: new Date().toISOString(),
@@ -803,11 +813,44 @@ async function handleApi(req, res, url) {
     return ok(res, aiRec);
   }
 
+  // ── File Upload ──
+  if (method === 'POST' && pathname === '/api/v1/upload') {
+    const user = requireUser(req, res);
+    if (!user) return;
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    const form = formidable({
+      uploadDir: uploadsDir,
+      keepExtensions: true,
+      maxFileSize: 50 * 1024 * 1024,
+      filename: (name, ext, part) => {
+        const safeName = Buffer.from(part.originalFilename || 'file', 'latin1').toString('utf8');
+        const base = safeName.replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]/g, '_').slice(0, 80);
+        return `${Date.now()}_${base}`;
+      },
+    });
+    form.parse(req, (err, fields, files) => {
+      if (err) return fail(res, 400, 'UPLOAD_ERROR', err.message || 'File upload failed.');
+      const fileArr = Array.isArray(files.file) ? files.file : (files.file ? [files.file] : []);
+      if (!fileArr.length) return fail(res, 400, 'VALIDATION_ERROR', 'No file provided.');
+      const uploaded = fileArr.map(f => ({
+        url: `/uploads/${path.basename(f.filepath || f.newFilename || '')}`,
+        name: f.originalFilename || 'file',
+        size: f.size,
+      }));
+      return ok(res, { files: uploaded });
+    });
+    return;
+  }
+
   return fail(res, 404, 'NOT_FOUND', 'API route not found.');
 }
 
 http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || `${host}:${port}`}`);
+  if (url.pathname === '/favicon.ico') {
+    noContent(res);
+    return;
+  }
   if (url.pathname.startsWith('/api/v1/')) {
     handleApi(req, res, url).catch(error => {
       fail(res, 500, 'INTERNAL_ERROR', error.message || 'Internal server error.');

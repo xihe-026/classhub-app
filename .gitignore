@@ -1,5 +1,6 @@
 data/
 .tmp-test-data/
+uploads/
 *.log
 
 node_modules/

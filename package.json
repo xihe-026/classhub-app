@@ -4,6 +4,7 @@
     "preview": "node server.js",
     "test:integration": "node scripts/integration-test.js"
   },
-  "dependencies": {},
-  "devDependencies": {}
+  "dependencies": {
+    "formidable": "^3.5.4"
+  }
 }

@@ -46,6 +46,10 @@ function roleEmail(currentRole) {
 }
 
 const ProductStore = {
+  getToken() {
+    return apiSession?.accessToken || null;
+  },
+
   async login({ email, password, role: loginRole }) {
     const session = await apiRequest('/auth/login', {
       method: 'POST',
@@ -82,6 +86,7 @@ const ProductStore = {
         assignmentTitle: assignment?.title || ASSIGNMENT.title,
         link: item.link,
         note: item.note,
+        files: Array.isArray(item.files) ? item.files : [],
         version: item.version,
         status: item.status,
         submittedAt: item.submittedAt ? Date.parse(item.submittedAt) : Date.now(),
@@ -190,13 +195,14 @@ const ProductStore = {
       const assignmentId = assignments[0]?.id || 'assignment_001';
       const apiSubmission = await apiRequest(`/assignments/${assignmentId}/submissions`, {
         method: 'POST',
-        body: JSON.stringify({ link: submission.link, note: submission.note }),
+        body: JSON.stringify({ link: submission.link, note: submission.note, files: submission.files || [] }),
       });
       const mergedSubmission = {
         ...submission,
         id: apiSubmission.id || submission.id,
         version: apiSubmission.version || submission.version,
         status: apiSubmission.status || submission.status,
+        files: Array.isArray(apiSubmission.files) ? apiSubmission.files : (submission.files || []),
         submittedAt: apiSubmission.submittedAt ? Date.parse(apiSubmission.submittedAt) : submission.submittedAt,
       };
       this.addSubmissionLocally(mergedSubmission);

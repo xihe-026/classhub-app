@@ -42,7 +42,7 @@ ClassHub 是一个课程作业全流程协作平台，覆盖发布、提交、�
 ```
 classhub-app/
   index.html                前端入口（SPA）
-  start.bat                 一键启动脚本
+  双击启动.bat               一键启动脚本
   server.js                 后端服务（Node.js，纯原生无框架）
   package.json              npm 脚本
   data/
@@ -252,7 +252,7 @@ node server.js
 
 ## 一键启动
 
-双击项目根目录 `start.bat`，自动清理端口、启动服务器并打开浏览器。
+双击项目根目录 `双击启动.bat`，自动清理端口、启动服务器并打开浏览器。
 
 ## 测试
 

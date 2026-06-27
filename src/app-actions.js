@@ -52,24 +52,65 @@
       if (form) clearFieldErrors(form);
       const link = document.getElementById('submissionLink')?.value.trim() || '';
       const note = document.getElementById('submissionNote')?.value.trim() || '';
+      const filesLen = (window.__uploadedFiles || []).length;
       let ok = true;
-      if (!link && !note) {
-        setFieldError('submissionLink', '文档链接和提交说明至少填写一项');
-        setFieldError('submissionNote', '文档链接和提交说明至少填写一项');
+      if (!link && !note && !filesLen) {
+        setFieldError('submissionLink', '文档链接、提交说明、附件至少提供一项');
+        setFieldError('submissionNote', '文档链接、提交说明、附件至少提供一项');
         ok = false;
       }
       if (link && !/^https?:\/\/.+/.test(link)) { setFieldError('submissionLink', '链接需要以 http:// 或 https:// 开头'); ok = false; }
       return ok;
     }
+    async function uploadSubmissionFiles() {
+      const input = document.getElementById('submissionFiles');
+      if (!input || !input.files.length) return;
+      const listEl = document.getElementById('uploadedFilesList');
+      if (listEl) listEl.innerHTML = '<span style="color:#2979FF">上传中...</span>';
+      const formData = new FormData();
+      for (let i = 0; i < input.files.length; i++) formData.append('file', input.files[i]);
+      try {
+        const token = ProductStore.getToken ? ProductStore.getToken() : localStorage.getItem('classhub_token');
+        const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+        const resp = await fetch('/api/v1/upload', { method: 'POST', headers, body: formData });
+        const result = await resp.json();
+        const uploadedFiles = result.data?.files || result.files;
+        if (!resp.ok || !uploadedFiles) {
+          if (listEl) listEl.innerHTML = `<span style="color:#E53935">上传失败：${result.error?.message || '未知错误'}</span>`;
+          return;
+        }
+        window.__uploadedFiles = (window.__uploadedFiles || []).concat(uploadedFiles);
+        renderUploadedFilesList();
+        if (listEl) toast(`已上传 ${uploadedFiles.length} 个文件`, 'success');
+        input.value = '';
+      } catch (err) {
+        if (listEl) listEl.innerHTML = `<span style="color:#E53935">上传失败：${err.message}</span>`;
+      }
+    }
+    function renderUploadedFilesList() {
+      const listEl = document.getElementById('uploadedFilesList');
+      if (!listEl) return;
+      const files = window.__uploadedFiles || [];
+      if (!files.length) { listEl.innerHTML = ''; return; }
+      listEl.innerHTML = files.map((f, i) => `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #eee"><a href="${f.url}" target="_blank" style="color:#2979FF">${escapeHtml(f.name)}</a><span style="color:#999;font-size:12px">${Math.round(f.size/1024)}KB</span><button class="btn btn-ghost" style="padding:2px 8px;font-size:12px" onclick="removeUploadedFile(${i})">移除</button></div>`).join('');
+    }
+    function removeUploadedFile(index) {
+      window.__uploadedFiles = (window.__uploadedFiles || []).filter((_, i) => i !== index);
+      renderUploadedFilesList();
+    }
     async function submitAssignment() {
       if (!validateSubmissionForm()) { toast('请先修正提交信息'); return; }
       const previous = ProductStore.getLatestSubmission();
       const nextVersion = previous ? previous.version + 1 : 1;
+      const files = (window.__uploadedFiles || []).map(f => f.url);
       const result = await ProductStore.addSubmission(createSubmission({
         link: document.getElementById('submissionLink')?.value.trim() || '',
         note: document.getElementById('submissionNote')?.value.trim() || '',
         version: nextVersion,
+        files,
       }));
+      window.__uploadedFiles = [];
+      renderUploadedFilesList();
       addProductNotification('teacher', '收到新的作业提交', `林小雨提交了需求分析报告 v${result.submission.version}。`);
       addProductAudit('提交作业', `需求分析报告 v${result.submission.version}`);
       saveProductState();
