@@ -26,10 +26,10 @@ function createPeerReview({ assignmentTitle = ASSIGNMENT.title, revieweeName = '
   return { id: productId('peer'), assignmentTitle, revieweeName, score, comment, status, submittedAt };
 }
 
-function createAiSuggestion({ assignmentTitle = ASSIGNMENT.title, suggestedScore = 88, createdAt = Date.now() }) {
-  return { id: productId('ai'), assignmentTitle, suggestedScore, createdAt };
+function createAiSuggestion({ assignmentId, submissionId, assignmentTitle = ASSIGNMENT.title, suggestedScore = 88, comment = '', rubric = null, createdAt = Date.now() }) {
+  return { id: productId('ai'), assignmentId, submissionId, assignmentTitle, suggestedScore, comment, rubric, createdAt };
 }
 
-function createGrade({ assignmentTitle = ASSIGNMENT.title, score, comment = '', source = 'manual', publishedAt = Date.now() }) {
-  return { id: productId('grade'), assignmentTitle, score, comment, source, publishedAt };
+function createGrade({ assignmentId, submissionId, assignmentTitle = ASSIGNMENT.title, score, comment = '', source = 'manual', publishedAt = Date.now() }) {
+  return { id: productId('grade'), assignmentId, submissionId, assignmentTitle, score, comment, source, publishedAt };
 }

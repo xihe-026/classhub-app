@@ -459,6 +459,35 @@
     .hint { color: var(--color-text-muted); font-size: 13px; line-height: 1.5; }
     .error-text { min-height: 18px; color: var(--danger); font-size: 13px; }
 
+    #submissionReviewPanel .grid-3 {
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    #submissionReviewPanel .grid-3 > .card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(112px, 132px);
+      align-items: center;
+      gap: 12px;
+      padding: 14px;
+    }
+    #submissionReviewPanel .grid-3 > .card h3 {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+    #submissionReviewPanel .grid-3 > .card .field {
+      min-width: 112px;
+      text-align: center;
+    }
+    #grade #submissionReviewPanel {
+      position: sticky;
+      top: 88px;
+      max-height: calc(100vh - 112px);
+      overflow-y: auto;
+      align-self: start;
+    }
+
     .split { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; }
     .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
     .tab-pill {
@@ -818,6 +847,11 @@
       .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .split { grid-template-columns: 1fr; }
+      #grade #submissionReviewPanel {
+        position: static;
+        max-height: none;
+        overflow: visible;
+      }
     }
     @media (max-width: 760px) {
       .nav-links { display: none; }

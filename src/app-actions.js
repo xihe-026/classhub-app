@@ -98,11 +98,35 @@
       window.__uploadedFiles = (window.__uploadedFiles || []).filter((_, i) => i !== index);
       renderUploadedFilesList();
     }
+    function createAutoAiSuggestionForSubmission(submission) {
+      if (!submission || productState.aiSuggestions.some(item => item.submissionId === submission.id)) return null;
+      const noteText = `${submission.note || ''} ${submission.link || ''}`.trim();
+      const hasFiles = Array.isArray(submission.files) && submission.files.length > 0;
+      let suggestedScore = 88;
+      if (!hasFiles && !submission.link) suggestedScore -= 8;
+      if (noteText.length < 12) suggestedScore -= 4;
+      suggestedScore = Math.max(60, Math.min(96, suggestedScore));
+      const suggestion = createAiSuggestion({
+        assignmentId: submission.assignmentId,
+        submissionId: submission.id,
+        assignmentTitle: submission.assignmentTitle || ASSIGNMENT.title,
+        suggestedScore,
+        rubric: { completeness: 40, usability: 35, visual: 25 },
+        comment: 'AI 初评建议：作业已提交，系统根据提交材料完整性、链接/附件和说明内容生成初评，等待老师确认后发布。',
+        createdAt: Date.now(),
+      });
+      ProductStore.addAiSuggestion(suggestion);
+      return suggestion;
+    }
     async function submitAssignment() {
       if (!validateSubmissionForm()) { toast('请先修正提交信息'); return; }
       const previous = ProductStore.getLatestSubmission();
       const nextVersion = previous ? previous.version + 1 : 1;
-      const files = (window.__uploadedFiles || []).map(f => f.url);
+      const files = (window.__uploadedFiles || []).map(f => ({
+        url: f.url,
+        name: f.name || (f.url || '').split('/').pop(),
+        size: f.size || 0,
+      }));
       const result = await ProductStore.addSubmission(createSubmission({
         link: document.getElementById('submissionLink')?.value.trim() || '',
         note: document.getElementById('submissionNote')?.value.trim() || '',
@@ -111,8 +135,11 @@
       }));
       window.__uploadedFiles = [];
       renderUploadedFilesList();
+      const aiSuggestion = createAutoAiSuggestionForSubmission(result.submission);
       addProductNotification('teacher', '收到新的作业提交', `林小雨提交了需求分析报告 v${result.submission.version}。`);
+      if (aiSuggestion) addProductNotification('teacher', 'AI 初评建议已生成', `${result.submission.assignmentTitle || ASSIGNMENT.title} 建议分：${aiSuggestion.suggestedScore}，请进入 AI 辅助批改确认。`);
       addProductAudit('提交作业', `需求分析报告 v${result.submission.version}`);
+      if (aiSuggestion) addProductAudit('AI 自动初评', `${result.submission.assignmentTitle || ASSIGNMENT.title} · ${aiSuggestion.suggestedScore} 分`);
       saveProductState();
       toast(result.mode === 'api' ? '已通过后端 API 提交作业' : '后端暂不可用，已保存到本地演示状态', result.mode === 'api' ? 'success' : 'warning');
       viewSubmissionReceipt();
@@ -183,7 +210,7 @@
     }
     function filterNotifications(type) {
       document.querySelectorAll('[data-notification-type]').forEach(item => {
-        const matchesType = type === 'all' || item.dataset.notificationType === type;
+        const matchesType = type === 'all' || type === 'unread' || item.dataset.notificationType === type;
         const matchesUnread = type !== 'unread' || item.dataset.notificationRead === 'false';
         item.style.display = matchesType && matchesUnread ? '' : 'none';
       });
@@ -305,11 +332,32 @@
     function savePeerReviewDraft() {
       toast('互评草稿已保存，截止前仍可修改');
     }
-    function openPeerSubmission() {
-      toast('已打开被评作品链接');
+    function openPeerSubmission(url) {
+      if (url && url !== '#') {
+        window.open(url, '_blank');
+        toast('已打开被评作品链接', 'success');
+        return;
+      }
+      toast('暂无可打开的被评作品链接');
     }
     function flagPeerReviewIssue() {
       toast('已标记该互评为需老师复核', 'warning');
+    }
+    async function publishPeerAssignments() {
+      const submissions = [...productState.submissions];
+      if (!submissions.length) {
+        toast('暂无可发布的互评任务，请等学生先提交作业', 'warning');
+        return;
+      }
+      const result = await ProductStore.publishPeerAssignments(submissions);
+      addProductNotification('student', '互评任务已发布', '老师已发布互评任务，请到互评中心查看被分配的作品。');
+      addProductAudit('发布互评任务', `共 ${submissions.length} 份提交`);
+      saveProductState();
+      renderPages();
+      toast(result.mode === 'api'
+        ? `已发布 ${result.assignments.length} 个互评任务，学生通知中心可见`
+        : '后端暂不可用，已在本地生成学生互评通知',
+        result.mode === 'api' ? 'success' : 'warning');
     }
     async function runAiGrading() {
       const submissionId = window._gradingTargetSubmissionId;
@@ -332,7 +380,13 @@
       }
     }
     function applyAiSuggestion() {
-      const latest = ProductStore.getLatestAiSuggestion();
+      const latest = productState.aiSuggestions.find(item => item.id === window._activeAiSuggestionId)
+        || productState.aiSuggestions.find(item => item.submissionId === window._gradingTargetSubmissionId)
+        || ProductStore.getLatestAiSuggestion();
+      if (currentPage === 'aiGrading' && latest?.id) {
+        enterAiSuggestionGrading(latest.id);
+        return;
+      }
       const completenessEl = document.getElementById('rubricCompleteness');
       const usabilityEl = document.getElementById('rubricUsability');
       const visualEl = document.getElementById('rubricVisual');
@@ -358,8 +412,14 @@
       toast('已保留人工评分，AI 建议仅作为参考');
     }
     async function publishAiConfirmedGrade() {
-      const total = ProductStore.getLatestAiSuggestion()?.suggestedScore || (document.getElementById('rubricTotal') ? updateRubricTotal() : 88);
+      const suggestion = productState.aiSuggestions.find(item => item.id === window._pendingAiGradeSuggestionId) || ProductStore.getLatestAiSuggestion();
+      const total = document.getElementById('rubricTotal') ? updateRubricTotal() : (suggestion?.suggestedScore || 88);
+      const submissionId = suggestion?.submissionId || window._gradingTargetSubmissionId;
+      const submission = productState.submissions.find(item => item.id === submissionId);
       const result = await ProductStore.addGrade(createGrade({
+        assignmentId: submission?.assignmentId || suggestion?.assignmentId,
+        submissionId,
+        assignmentTitle: submission?.assignmentTitle || suggestion?.assignmentTitle || ASSIGNMENT.title,
         score: total,
         comment: document.getElementById('teacherComment')?.value || 'AI 初评建议已由老师确认，建议继续补充异常场景、验收标准和关键字段说明。',
         source: 'ai-confirmed',
@@ -395,6 +455,70 @@
       if (totalEl) totalEl.textContent = `${total} / 100`;
       return total;
     }
+    function splitAiScoreToRubric(suggestion) {
+      const total = Math.max(0, Math.min(100, Number(suggestion?.suggestedScore || 88)));
+      const maxScores = [40, 35, 25];
+      const weights = suggestion?.rubric
+        ? [Number(suggestion.rubric.completeness) || 40, Number(suggestion.rubric.usability) || 35, Number(suggestion.rubric.visual) || 25]
+        : maxScores;
+      const weightTotal = weights.reduce((sum, item) => sum + item, 0) || 100;
+      let completeness = Math.min(maxScores[0], Math.round(total * weights[0] / weightTotal));
+      let usability = Math.min(maxScores[1], Math.round(total * weights[1] / weightTotal));
+      let visual = Math.min(maxScores[2], Math.max(0, total - completeness - usability));
+      let diff = total - completeness - usability - visual;
+      if (diff > 0) {
+        const addToVisual = Math.min(diff, maxScores[2] - visual);
+        visual += addToVisual;
+        diff -= addToVisual;
+      }
+      if (diff > 0) {
+        const addToUsability = Math.min(diff, maxScores[1] - usability);
+        usability += addToUsability;
+        diff -= addToUsability;
+      }
+      if (diff > 0) completeness = Math.min(maxScores[0], completeness + diff);
+      return { completeness, usability, visual };
+    }
+    function fillRubricFromAiSuggestion(suggestion) {
+      if (!suggestion) return false;
+      const scores = splitAiScoreToRubric(suggestion);
+      const completenessEl = document.getElementById('rubricCompleteness');
+      const usabilityEl = document.getElementById('rubricUsability');
+      const visualEl = document.getElementById('rubricVisual');
+      if (completenessEl) completenessEl.value = scores.completeness;
+      if (usabilityEl) usabilityEl.value = scores.usability;
+      if (visualEl) visualEl.value = scores.visual;
+      const comment = document.getElementById('teacherComment');
+      if (comment && suggestion.comment) comment.value = suggestion.comment;
+      updateRubricTotal();
+      return !!(completenessEl || usabilityEl || visualEl);
+    }
+    function applyPendingAiGradeSuggestion() {
+      const suggestionId = window._pendingAiGradeSuggestionId;
+      if (!suggestionId || currentPage !== 'grade') return;
+      const suggestion = productState.aiSuggestions.find(item => item.id === suggestionId);
+      if (!suggestion) return;
+      const submissionId = suggestion.submissionId || productState.submissions[0]?.id;
+      if (submissionId) {
+        loadSubmissionForGrading(submissionId);
+      }
+      fillRubricFromAiSuggestion(suggestion);
+      const panel = document.getElementById('submissionReviewPanel');
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function enterAiSuggestionGrading(suggestionId) {
+      window._pendingAiGradeSuggestionId = suggestionId;
+      window._activeAiSuggestionId = suggestionId;
+      go('grade');
+      setTimeout(applyPendingAiGradeSuggestion, 80);
+      setTimeout(applyPendingAiGradeSuggestion, 500);
+    }
+    function enterAiGradingForSubmission(submissionId) {
+      window._gradingTargetSubmissionId = submissionId;
+      const suggestion = productState.aiSuggestions.find(item => item.submissionId === submissionId);
+      if (suggestion) window._activeAiSuggestionId = suggestion.id;
+      go('aiGrading');
+    }
     function applyCommentTemplate(template) {
       const comment = document.getElementById('teacherComment');
       if (comment) comment.value = template;
@@ -409,14 +533,8 @@
       if (!s) { toast('未找到该提交记录'); return; }
       const panel = document.getElementById('submissionReviewPanel');
       if (!panel) return;
-      const name = escapeHtml(s.studentName || '学生');
-      const title = escapeHtml(s.assignmentTitle);
-      const link = escapeHtml(s.link || '未填写链接');
-      const note = escapeHtml(s.note || '无说明');
-      const time = formatProductTime(s.submittedAt);
-      panel.innerHTML = `<span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${name} · ${title}</h3><p class="desc">v${s.version} · ${time}。老师先核对内容、版本和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>完整性 40 分</h3><input id="rubricCompleteness" class="field" type="number" min="0" max="40" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>可用性 35 分</h3><input id="rubricUsability" class="field" type="number" min="0" max="35" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>表达规范性 25 分</h3><input id="rubricVisual" class="field" type="number" min="0" max="25" value="0" oninput="updateRubricTotal()"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${submissionId}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div>`;
+      panel.outerHTML = renderSubmissionReviewPanel(s);
       window._gradingTargetSubmissionId = submissionId;
-      panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     function loadSubmissionForGrading(submissionId) {
       const s = productState.submissions.find(item => item.id === submissionId);
@@ -426,9 +544,10 @@
       if (card) card.style.outline = '2px solid #2979FF';
       openSubmissionDetail(submissionId);
     }
-    function openStudentDocumentLink() {
-      const s = productState.submissions[0];
+    function openStudentDocumentLink(submissionId) {
+      const s = productState.submissions.find(item => item.id === submissionId) || productState.submissions[0];
       if (!s?.link) { toast('学生未填写文档链接'); return; }
+      window.open(s.link, '_blank');
       toast('已打开学生文档链接', 'success');
     }
     async function publishGradeFromPage(submissionId) {
@@ -441,14 +560,18 @@
       const s = productState.submissions.find(item => item.id === submissionId);
       const title = s?.assignmentTitle || '课程作业';
       const result = await ProductStore.addGrade(createGrade({
+        assignmentId: s?.assignmentId,
+        submissionId,
         score: total,
         comment: comment,
         source: 'manual',
+        assignmentTitle: title,
       }));
       addProductNotification('student', '成绩已发布', `${title} 成绩已发布：${total} 分。`);
       addProductAudit('发布成绩', `${title} · ${total} 分`);
       saveProductState();
       renderPages();
+      go('grade');
       toast(`成绩已发布：${total} 分`, 'success');
     }
     async function publishGrade() {

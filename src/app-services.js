@@ -1,4 +1,7 @@
-const API_BASE = '/api/v1';
+const API_ORIGIN = window.location.protocol === 'file:' || !['127.0.0.1:4173', 'localhost:4173'].includes(window.location.host)
+  ? 'http://127.0.0.1:4173'
+  : '';
+const API_BASE = `${API_ORIGIN}/api/v1`;
 const PRODUCT_AUTH_KEY = 'classhub_auth_session_v1';
 
 let apiSession = loadApiSession();
@@ -34,7 +37,10 @@ async function apiRequest(path, options = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = payload?.error?.message || 'Request failed.';
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    error.code = payload?.error?.code;
+    throw error;
   }
   return payload.data;
 }
@@ -80,9 +86,15 @@ const ProductStore = {
   syncSubmissionsLocally(submissions) {
     productState.submissions = submissions.map(item => {
       const assignment = productState.assignments.find(next => next.id === item.assignmentId);
+      const studentNameMap = {
+        user_student_001: '林小雨',
+        user_student_002: '陈明',
+      };
       return {
         id: item.id,
         assignmentId: item.assignmentId,
+        studentId: item.studentId,
+        studentName: item.studentName || studentNameMap[item.studentId] || item.studentId,
         assignmentTitle: assignment?.title || ASSIGNMENT.title,
         link: item.link,
         note: item.note,
@@ -200,6 +212,10 @@ const ProductStore = {
       const mergedSubmission = {
         ...submission,
         id: apiSubmission.id || submission.id,
+        assignmentId: apiSubmission.assignmentId || assignmentId || submission.assignmentId,
+        studentId: apiSubmission.studentId || submission.studentId,
+        studentName: apiSubmission.studentName || submission.studentName,
+        assignmentTitle: assignments.find(item => item.id === (apiSubmission.assignmentId || assignmentId))?.title || submission.assignmentTitle,
         version: apiSubmission.version || submission.version,
         status: apiSubmission.status || submission.status,
         files: Array.isArray(apiSubmission.files) ? apiSubmission.files : (submission.files || []),
@@ -311,6 +327,28 @@ const ProductStore = {
     }
   },
 
+  async publishPeerAssignments(submissions) {
+    const items = (submissions || productState.submissions || []).filter(item => item.assignmentId);
+    try {
+      await this.ensureSession('teacher');
+      const assignments = await Promise.all(items.map(item => {
+        const revieweeId = item.studentId || 'user_student_002';
+        const reviewerId = revieweeId === 'user_student_001' ? 'user_student_002' : 'user_student_001';
+        return apiRequest('/peer-assignments', {
+          method: 'POST',
+          body: JSON.stringify({
+            assignmentId: item.assignmentId,
+            reviewerId,
+            revieweeId,
+          }),
+        });
+      }));
+      return { assignments, mode: 'api' };
+    } catch (error) {
+      return { assignments: [], mode: 'local', error };
+    }
+  },
+
   async listPeerReviews() {
     try {
       await this.ensureSession(role);
@@ -377,7 +415,8 @@ const ProductStore = {
   async addGrade(grade) {
     try {
       await this.ensureSession('teacher');
-      const apiGrade = await apiRequest('/submissions/latest/grade', {
+      const submissionId = grade.submissionId || 'latest';
+      const apiGrade = await apiRequest(`/submissions/${submissionId}/grade`, {
         method: 'POST',
         body: JSON.stringify({
           score: grade.score,
@@ -388,6 +427,9 @@ const ProductStore = {
       const mergedGrade = {
         ...grade,
         id: apiGrade.id || grade.id,
+        assignmentId: apiGrade.assignmentId || grade.assignmentId,
+        submissionId: apiGrade.submissionId || grade.submissionId,
+        studentId: apiGrade.studentId || grade.studentId,
         score: apiGrade.score ?? grade.score,
         source: apiGrade.source || grade.source,
         publishedAt: apiGrade.publishedAt ? Date.parse(apiGrade.publishedAt) : grade.publishedAt,

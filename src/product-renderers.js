@@ -9,6 +9,27 @@
     function gradeSourceLabel(source) {
       return source === 'ai-confirmed' ? 'AI 建议经老师确认' : '老师人工评分';
     }
+    function attachmentUrl(file) {
+      return typeof file === 'string' ? file : (file?.url || '#');
+    }
+    function attachmentName(file) {
+      if (typeof file === 'string') return file.split('/').pop();
+      return file?.name || attachmentUrl(file).split('/').pop();
+    }
+    function renderSubmissionReviewPanel(submission) {
+      if (!submission) {
+        return `<div id="submissionReviewPanel" class="card content-stack">${emptyState('暂无提交详情', '学生提交作业后，可在左侧队列中打开具体提交。')}</div>`;
+      }
+      const name = escapeHtml(submission.studentName || submission.studentId || '学生');
+      const title = escapeHtml(submission.assignmentTitle || ASSIGNMENT.title);
+      const link = escapeHtml(submission.link || '未填写链接');
+      const note = escapeHtml(submission.note || '无说明');
+      const time = formatProductTime(submission.submittedAt);
+      const files = (submission.files && submission.files.length)
+        ? submission.files.map(f => `<a href="${attachmentUrl(f)}" target="_blank" style="color:#2979FF">${escapeHtml(attachmentName(f))}</a>`).join('<br/>')
+        : '无附件';
+      return `<div id="submissionReviewPanel" class="card content-stack"><span class="badge">提交详情</span><h3 style="margin-top:12px">${name} · ${title}</h3><p class="desc">v${submission.version || 1} · ${time}</p><div class="comment-box" style="margin-top:16px">学生：${name}<br/>文档链接：${link}<br/>说明：${note}<br/>附件：${files}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="openStudentDocumentLink('${submission.id}')">打开文档链接</button><button class="btn btn-ghost" onclick="go('assignments')">查看作业要求</button></div><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>完整性 40 分</h3><input id="rubricCompleteness" class="field" type="number" min="0" max="40" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>可用性 35 分</h3><input id="rubricUsability" class="field" type="number" min="0" max="35" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>表达规范性 25 分</h3><input id="rubricVisual" class="field" type="number" min="0" max="25" value="0" oninput="updateRubricTotal()"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${submission.id}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="enterAiGradingForSubmission('${submission.id}')">AI 辅助批改</button></div></div>`;
+    }
     function latestSubmission() {
       return productState.submissions[0] || null;
     }
@@ -17,7 +38,20 @@
     }
     function gradeForSubmission(submission) {
       if (!submission) return null;
-      return productState.grades.find(item => item.assignmentTitle === submission.assignmentTitle) || productState.grades[0] || null;
+      return productState.grades.find(item => item.submissionId && item.submissionId === submission.id)
+        || productState.grades.find(item => item.assignmentId && item.assignmentId === submission.assignmentId)
+        || null;
+    }
+    function pendingAiSuggestions() {
+      return productState.aiSuggestions.filter(item => {
+        const submission = productState.submissions.find(s => item.submissionId && s.id === item.submissionId)
+          || productState.submissions.find(s => item.assignmentId && s.assignmentId === item.assignmentId);
+        if (submission) return !gradeForSubmission(submission);
+        return !productState.grades.some(grade =>
+          (item.submissionId && grade.submissionId === item.submissionId)
+          || (item.assignmentId && grade.assignmentId === item.assignmentId)
+        );
+      });
     }
     function submissionStatusBadge(submission) {
       const grade = gradeForSubmission(submission);
@@ -48,7 +82,7 @@
         return `<div class="content-stack">${emptyState('暂无提交回执', '提交作业后，系统会在这里生成提交编号、版本号、提交时间和文档链接。', '<button class="btn btn-secondary" onclick="document.getElementById(\'submissionLink\')?.focus()">填写提交链接</button>')}</div>`;
       }
       const code = `CH-SUB-${new Date(item.submittedAt).toISOString().slice(0, 10).replace(/-/g, '')}-${String(item.version).padStart(3, '0')}`;
-      const filesHtml = (item.files && item.files.length) ? `<div class="card" style="grid-column:1/-1"><h4>附件（${item.files.length}）</h4><div>${item.files.map(f => `<a href="${f}" target="_blank" style="color:#2979FF;display:block;padding:4px 0">${escapeHtml(f.split('/').pop())}</a>`).join('')}</div></div>` : '';
+      const filesHtml = (item.files && item.files.length) ? `<div class="card" style="grid-column:1/-1"><h4>附件（${item.files.length}）</h4><div>${item.files.map(f => `<a href="${attachmentUrl(f)}" target="_blank" style="color:#2979FF;display:block;padding:4px 0">${escapeHtml(attachmentName(f))}</a>`).join('')}</div></div>` : '';
       return `<div class="grid grid-2" style="margin-top:16px"><div class="card"><h4>提交编号</h4><div class="stat-number" style="font-size:26px">${code}</div></div><div class="card"><h4>版本号</h4><div class="stat-number" style="font-size:26px">v${item.version} · 当前版本</div></div><div class="card"><h4>提交时间</h4><p class="desc">${formatProductTime(item.submittedAt)}</p></div><div class="card"><h4>文档链接</h4><p class="desc">${escapeHtml(item.link || '未填写链接')}</p></div>${filesHtml}</div>`;
     }
     function renderProductSubmissionsPage() {
@@ -106,38 +140,61 @@
       return `
         <div class="split"><div>${renderProductGradeSummary()}<div class="section-head"><div><h2>Rubric 评分明细</h2><p>学生端与老师评分页使用同一套 Rubric 口径，方便理解每一项得分。</p></div></div><div class="grid grid-3"><div id="feedbackRubricCompleteness" class="card"><h3>完整性 36 / 40</h3><p class="desc">需求范围覆盖较完整，异常场景和验收标准还可以继续补强。</p><div class="progress"><span style="width:90%"></span></div></div><div id="feedbackRubricUsability" class="card"><h3>可用性 32 / 35</h3><p class="desc">主流程清楚，提交要求、状态筛选和确认信息都比较完整。</p><div class="progress"><span style="width:91%"></span></div></div><div id="feedbackRubricVisual" class="card"><h3>表达规范性 24 / 25</h3><p class="desc">报告层级清楚，术语使用准确，格式规范。</p><div class="progress"><span style="width:96%"></span></div></div></div><div class="section-head"><div><h2>老师评语</h2><p>反馈页只展示与当前学生相关的评分结果、评语和后续沟通入口。</p></div></div><div class="card">${renderProductGradeComment()}</div><div id="feedbackQuestionThread" class="card content-stack"><span class="badge">评分追问线程</span><h3 style="margin-top:12px">学生追问 / 老师回复</h3><p class="desc">围绕 Rubric 的具体扣分项沟通，避免学生只看到分数却不知道下一步怎么改。</p><div class="list" style="margin-top:16px"><div class="assignment-row" data-question-status="student-asked"><div><div class="row-title">学生追问</div><div class="meta"><span>为什么这一项扣分？希望老师补充具体说明。</span><span class="badge warning">等待老师回复</span></div></div></div><div class="assignment-row" data-question-status="teacher-replied"><div><div class="row-title">老师回复</div><div class="meta"><span>老师可引用 Rubric 说明并回复扣分依据。</span><span class="badge success">可回复</span></div></div></div></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="submitFeedbackQuestion()">发送追问</button><button class="btn btn-secondary" onclick="replyFeedbackQuestion()">老师回复</button><button class="btn btn-ghost" onclick="syncFeedbackQuestionNotification()">通知同步</button><button class="btn btn-primary" onclick="resolveFeedbackQuestion()">确认已解决</button></div></div></div><aside class="card card-blue"><h3>成绩状态</h3><div class="list" style="margin-top:14px"><div class="assignment-row"><div><div class="row-title">待评分</div><div class="meta"><span>老师尚未开始评分时显示。</span></div></div><span class="badge neutral">等待</span></div><div class="assignment-row"><div><div class="row-title">草稿未发布</div><div class="meta"><span>老师已保存草稿，但学生暂不可见。</span></div></div><span class="badge warning">未发布</span></div><div class="assignment-row"><div><div class="row-title">已发布成绩</div><div class="meta"><span>学生可查看总分、评语和评分来源。</span></div></div><span class="badge success">可见</span></div><div class="assignment-row"><div><div class="row-title">可申诉 / 可留言追问</div><div class="meta"><span>学生可围绕评分标准向老师提问。</span></div></div><span class="badge">开放</span></div></div><h3 style="margin-top:20px">提交版本信息</h3><div class="comment-box" style="margin-top:12px">${renderProductFeedbackSubmissionInfo()}</div><h3 style="margin-top:20px">反馈追问</h3><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:14px"><button class="btn btn-primary" onclick="askTeacherQuestion()">向老师提问</button><button class="btn btn-secondary" onclick="requestGradeReview()">申请复核</button><button class="btn btn-ghost" onclick="viewRubricExplanation()">查看评分说明</button></div></aside></div>`;
     }
+    function peerReviewSubmissionPool() {
+      return [...productState.submissions].sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
+    }
+    function peerSubmissionLink(submission) {
+      if (submission?.files?.length) return attachmentUrl(submission.files[0]);
+      return submission?.link || '#';
+    }
     function renderProductPeerReviewRows() {
-      if (!productState.peerReviews.length) {
-        return `<div class="assignment-row" data-peer-review-state="pending"><div><div class="row-title">陈明 · 需求分析报告</div><div class="meta"><span>按 Rubric 完成互评后会进入已完成记录。</span><span class="badge warning">待提交</span></div></div><button class="btn btn-secondary" onclick="submitPeerReview()">提交互评</button></div>`;
-      }
-      return productState.peerReviews.map(item => `<div class="assignment-row" data-peer-review-state="${item.status}"><div><div class="row-title">${escapeHtml(item.revieweeName)} · ${escapeHtml(item.assignmentTitle)}</div><div class="meta"><span>评分：${item.score}</span><span>${formatProductTime(item.submittedAt)}</span><span>${escapeHtml(item.comment || '已提交互评')}</span><span class="badge success">已完成</span></div></div><button class="btn btn-secondary" onclick="openPeerSubmission()">查看作品</button></div>`).join('');
+      const pendingRows = peerReviewSubmissionPool().map(item => {
+        const fileInfo = item.files?.length ? `<span>附件 ${item.files.length} 个</span>` : '';
+        return `<div class="assignment-row" data-peer-review-state="pending"><div><div class="row-title">${escapeHtml(item.studentName || item.studentId || '学生')} · ${escapeHtml(item.assignmentTitle || ASSIGNMENT.title)}</div><div class="meta"><span>v${item.version || 1}</span><span>${formatProductTime(item.submittedAt)}</span>${fileInfo}<span class="badge warning">待互评</span></div></div><button class="btn btn-secondary" onclick="openPeerSubmission('${peerSubmissionLink(item)}')">查看作品</button></div>`;
+      }).join('');
+      const doneRows = productState.peerReviews.map(item => `<div class="assignment-row" data-peer-review-state="${item.status}"><div><div class="row-title">${escapeHtml(item.revieweeName)} · ${escapeHtml(item.assignmentTitle)}</div><div class="meta"><span>评分：${item.score}</span><span>${formatProductTime(item.submittedAt)}</span><span>${escapeHtml(item.comment || '已提交互评')}</span><span class="badge success">已完成</span></div></div><button class="btn btn-secondary" onclick="openPeerSubmission()">查看作品</button></div>`).join('');
+      return pendingRows || doneRows || `<div class="assignment-row" data-peer-review-state="pending"><div><div class="row-title">暂无待互评作品</div><div class="meta"><span>老师发布互评任务或有学生提交后会出现在这里。</span><span class="badge neutral">空队列</span></div></div></div>`;
     }
     function renderProductPeerReviewPage() {
       const done = productState.peerReviews.filter(item => item.status === 'done').length;
-      const pending = Math.max(0, 2 - done);
+      const pending = peerReviewSubmissionPool().length;
+      const current = peerReviewSubmissionPool()[0];
+      const currentLink = peerSubmissionLink(current);
       return `
         <div class="section-head" style="margin-top:0"><div><span class="badge">学生互评</span><h2 style="margin-top:12px">互评中心</h2><p>学生收到互评任务后，在这里查看被分配作品、按 Rubric 填写评价并提交，提交后老师端能看到完成率和异常记录。</p></div><button class="btn btn-primary" onclick="submitPeerReview()">提交互评</button></div>
         <div class="grid grid-4"><div class="card card-blue"><div class="stat-number">${pending}</div><div class="stat-label">待互评作品</div></div><div class="card"><div class="stat-number" data-product-count="peerReviews">${done}</div><div class="stat-label">已完成</div></div><div class="card"><div class="stat-number">18:00</div><div class="stat-label">明天截止</div></div><div class="card"><div class="stat-number">100%</div><div class="stat-label">排除自评</div></div></div>
-        <div class="split"><div class="card content-stack"><div class="peer-work-brief"><div class="peer-work-titlebar"><div><h3>被评作品</h3><p>当前分配给你的作品是陈明的《需求分析报告》。系统已排除自评，并记录互评关系。</p></div><span class="badge warning">${pending ? '待提交' : '已完成'}</span></div><div class="peer-meta-grid peer-meta-grid-readable"><div class="peer-meta"><span>作品链接</span><strong title="https://app.classhub.com/peer/chenming-report">app.classhub.com/peer/chenming-report</strong></div><div class="peer-meta"><span>版本</span><strong>v2</strong></div><div class="peer-meta"><span>时间</span><strong>今天 14:12</strong></div><div class="peer-meta"><span>规则</span><strong>Rubric 评分</strong></div></div><div class="peer-work-actions"><button class="btn btn-secondary" onclick="openPeerSubmission()">打开被评作品</button><button class="btn btn-ghost" onclick="flagPeerReviewIssue()">标记异常</button></div></div><h3 class="peer-rubric-title">互评提交记录</h3><div class="list">${renderProductPeerReviewRows()}</div><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn btn-secondary" onclick="savePeerReviewDraft()">保存草稿</button><button class="btn btn-primary" onclick="submitPeerReview()">提交互评</button></div></div><aside class="card card-blue compact-side"><h3>互评状态</h3><div class="side-step-list"><div class="side-step"><strong>1</strong><span>老师生成分配矩阵</span></div><div class="side-step"><strong>2</strong><span>学生完成 Rubric 评价</span></div><div class="side-step"><strong>3</strong><span>老师查看完成率和异常</span></div></div><h3>最近完成</h3><div class="list">${productState.peerReviews.length ? renderProductPeerReviewRows() : '<div class="comment-box">暂无已完成互评。</div>'}</div></aside></div>`;
+        <div class="split"><div class="card content-stack"><div class="peer-work-brief"><div class="peer-work-titlebar"><div><h3>被评作品</h3><p>${current ? `当前待评作品来自 ${escapeHtml(current.studentName || current.studentId || '学生')} 的《${escapeHtml(current.assignmentTitle || ASSIGNMENT.title)}》。` : '暂无待互评作品。'}</p></div><span class="badge warning">${pending ? '待提交' : '已完成'}</span></div><div class="peer-meta-grid peer-meta-grid-readable"><div class="peer-meta"><span>作品链接</span><strong title="${escapeHtml(currentLink)}">${escapeHtml(currentLink)}</strong></div><div class="peer-meta"><span>版本</span><strong>v${current?.version || '--'}</strong></div><div class="peer-meta"><span>时间</span><strong>${current ? formatProductTime(current.submittedAt) : '--'}</strong></div><div class="peer-meta"><span>规则</span><strong>Rubric 评分</strong></div></div><div class="peer-work-actions"><button class="btn btn-secondary" onclick="openPeerSubmission('${currentLink}')">打开被评作品</button><button class="btn btn-ghost" onclick="flagPeerReviewIssue()">标记异常</button></div></div><h3 class="peer-rubric-title">互评提交记录</h3><div class="list">${renderProductPeerReviewRows()}</div><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn btn-secondary" onclick="savePeerReviewDraft()">保存草稿</button><button class="btn btn-primary" onclick="submitPeerReview()">提交互评</button></div></div><aside class="card card-blue compact-side"><h3>互评状态</h3><div class="side-step-list"><div class="side-step"><strong>1</strong><span>老师生成分配矩阵</span></div><div class="side-step"><strong>2</strong><span>学生完成 Rubric 评价</span></div><div class="side-step"><strong>3</strong><span>老师查看完成率和异常</span></div></div><h3>最近完成</h3><div class="list">${productState.peerReviews.length ? productState.peerReviews.map(item => `<div class="assignment-row"><div><div class="row-title">${escapeHtml(item.revieweeName)} · ${escapeHtml(item.assignmentTitle)}</div><div class="meta"><span>${formatProductTime(item.submittedAt)}</span><span class="badge success">已完成</span></div></div></div>`).join('') : '<div class="comment-box">暂无已完成互评。</div>'}</div></aside></div>`;
     }
     function renderProductPeerAssignPage() {
       const done = productState.peerReviews.filter(item => item.status === 'done').length;
-      const rows = productState.peerReviews.length ? productState.peerReviews.map(item => `<tr><td>林小雨</td><td>${escapeHtml(item.revieweeName)} · ${escapeHtml(item.assignmentTitle)}</td><td>排除自评 · ${item.score} 分</td><td><span class="badge success">已完成</span></td><td><button class="btn btn-ghost" onclick="openPeerSubmission()">查看</button></td></tr>`).join('') : `<tr><td>林小雨</td><td>陈明 · 需求分析报告</td><td>排除自评</td><td><span class="badge warning">待发布</span></td><td><button class="btn btn-ghost">调整</button></td></tr><tr><td>陈明</td><td>周可 · 需求分析报告</td><td>顺延一位</td><td><span class="badge warning">待发布</span></td><td><button class="btn btn-ghost">调整</button></td></tr><tr><td>周可</td><td>林小雨 · 需求分析报告</td><td>闭环轮询</td><td><span class="badge success">可发布</span></td><td><button class="btn btn-ghost">调整</button></td></tr>`;
+      const submissions = peerReviewSubmissionPool();
+      const rows = submissions.length ? submissions.map((item, index) => `<tr><td>${index % 2 ? '陈明' : '林小雨'}</td><td>${escapeHtml(item.studentName || item.studentId || '学生')} · ${escapeHtml(item.assignmentTitle || ASSIGNMENT.title)} · v${item.version || 1}</td><td>排除自评</td><td><span class="badge warning">待发布</span></td><td><button class="btn btn-ghost" onclick="openPeerSubmission('${peerSubmissionLink(item)}')">查看</button></td></tr>`).join('') : `<tr><td colspan="5">暂无学生提交，提交后会出现在这里。</td></tr>`;
       return `
         <div class="section-head" style="margin-top:0"><div><span class="badge">课程互评</span><h2 style="margin-top:12px">互评分配页</h2><p>为当前课程生成互评分配：选择作业、生成分配矩阵、排除自评、处理补交学生，并跟踪提交后的完成率。</p></div><button class="btn btn-primary" onclick="toast('已按极简轮询生成草稿分配')">生成轮询分配</button></div>
-        <div class="grid grid-4"><div class="card"><div class="stat-number">3</div><div class="stat-label">分配关系</div></div><div class="card card-blue"><div class="stat-number">${done}</div><div class="stat-label">已完成互评</div></div><div class="card"><div class="stat-number">${Math.max(0, 3 - done)}</div><div class="stat-label">待完成</div></div><div class="card"><div class="stat-number">0</div><div class="stat-label">异常标记</div></div></div>
-        <div class="split"><div class="card"><h3>分配矩阵</h3><div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>评审人</th><th>被评作品</th><th>规则</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div><div style="margin-top:18px"><button class="btn btn-primary" onclick="toast('互评任务已发布，学生端互评中心可见')">发布互评任务</button></div></div><aside class="card card-blue"><h3>业务规则</h3><div class="workflow"><div class="workflow-step"><div class="step-number">1</div><p class="desc">reviewerId 不能等于 submission.studentId。</p></div><div class="workflow-step"><div class="step-number">2</div><p class="desc">补交学生不自动加入已生成轮次，避免破坏已有关系。</p></div><div class="workflow-step"><div class="step-number">3</div><p class="desc">已完成互评不能直接删除，只能作废并记录原因。</p></div></div></aside></div>`;
+        <div class="grid grid-4"><div class="card"><div class="stat-number">${submissions.length}</div><div class="stat-label">可分配提交</div></div><div class="card card-blue"><div class="stat-number">${done}</div><div class="stat-label">已完成互评</div></div><div class="card"><div class="stat-number">${Math.max(0, submissions.length - done)}</div><div class="stat-label">待完成</div></div><div class="card"><div class="stat-number">0</div><div class="stat-label">异常标记</div></div></div>
+        <div class="split"><div class="card"><h3>分配矩阵</h3><div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>评审人</th><th>被评作品</th><th>规则</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div><div style="margin-top:18px"><button class="btn btn-primary" onclick="publishPeerAssignments()">发布互评任务</button></div></div><aside class="card card-blue"><h3>业务规则</h3><div class="workflow"><div class="workflow-step"><div class="step-number">1</div><p class="desc">reviewerId 不能等于 submission.studentId。</p></div><div class="workflow-step"><div class="step-number">2</div><p class="desc">补交学生不自动加入已生成轮次，避免破坏已有关系。</p></div><div class="workflow-step"><div class="step-number">3</div><p class="desc">已完成互评不能直接删除，只能作废并记录原因。</p></div></div></aside></div>`;
     }
     function renderProductAiSuggestions() {
-      if (!productState.aiSuggestions.length) return '<div class="comment-box">暂无 AI 建议。点击“采纳建议”后会写入建议记录，并同步到审计日志。</div>';
-      return productState.aiSuggestions.map(item => `<div class="assignment-row" data-ai-suggestion-id="${item.id}"><div><div class="row-title">${escapeHtml(item.assignmentTitle)}</div><div class="meta"><span>建议分：${item.suggestedScore}</span><span>${formatProductTime(item.createdAt)}</span><span class="badge warning">待老师确认</span></div></div><button class="btn btn-secondary" onclick="go('grade')">进入评分</button></div>`).join('');
+      const pending = pendingAiSuggestions();
+      if (!pending.length) return '<div class="comment-box">暂无待确认 AI 建议。已发布成绩的建议会自动移出这里。</div>';
+      return pending.map(item => `<div class="assignment-row" data-ai-suggestion-id="${item.id}"><div><div class="row-title">${escapeHtml(item.assignmentTitle)}</div><div class="meta"><span>建议分：${item.suggestedScore}</span><span>${formatProductTime(item.createdAt)}</span><span class="badge warning">待老师确认</span></div></div><button class="btn btn-secondary" onclick="enterAiSuggestionGrading('${item.id}')">进入评分</button></div>`).join('');
     }
     function renderProductAiGradingPage() {
-      const latest = productState.aiSuggestions[0];
+      const latest = productState.aiSuggestions.find(item => item.id === window._activeAiSuggestionId)
+        || productState.aiSuggestions.find(item => item.submissionId === window._gradingTargetSubmissionId)
+        || pendingAiSuggestions()[0]
+        || productState.aiSuggestions[0];
+      const currentSubmission = productState.submissions.find(item => item.id === window._gradingTargetSubmissionId)
+        || productState.submissions.find(item => latest?.submissionId && item.id === latest.submissionId)
+        || latestSubmission();
+      const summaryStudent = escapeHtml(currentSubmission?.studentName || currentSubmission?.studentId || '学生');
+      const summaryTitle = escapeHtml(currentSubmission?.assignmentTitle || latest?.assignmentTitle || ASSIGNMENT.title);
+      const summaryLink = escapeHtml(currentSubmission?.link || '未填写链接');
+      const summaryNote = escapeHtml(currentSubmission?.note || latest?.comment || '系统已根据提交材料生成初评建议。');
       return `
         <div class="section-head" style="margin-top:0"><div><span class="badge">智能增强</span><h2 style="margin-top:12px">AI 辅助批改</h2><p>AI 只生成初评建议、Rubric 理由和风险提示，最终分数必须由老师确认后发布。</p></div><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn btn-secondary" onclick="runAiGrading()">重新生成初评</button><button class="btn btn-primary" onclick="applyAiSuggestion()">采纳建议</button></div></div>
         <div class="grid grid-4"><div class="card card-blue"><div class="stat-number">${latest?.suggestedScore || 88}</div><div class="stat-label">AI 建议分</div></div><div class="card"><div class="stat-number">3</div><div class="stat-label">Rubric 命中项</div></div><div class="card"><div class="stat-number">2</div><div class="stat-label">风险提示</div></div><div class="card"><div class="stat-number">${latest ? '待确认' : '未采纳'}</div><div class="stat-label">老师最终状态</div></div></div>
-        <div class="split"><div class="card content-stack"><div class="ai-summary"><div><h3>学生提交摘要</h3><div class="comment-box">林小雨 · 软件工程需求分析报告<br/>提交链接：${escapeHtml(latestSubmission()?.link || 'https://app.classhub.com/report-v3')}<br/>AI 摘要：报告覆盖背景、用户角色、主流程和数据字段，但异常场景与验收标准仍偏少。</div></div><div><h3>老师确认</h3><p class="desc">AI 不直接发布成绩。老师核对、修改或拒绝建议后，学生端只看到老师确认后的结果。</p></div></div><h3>AI 建议记录</h3><div class="list">${renderProductAiSuggestions()}</div><h3>AI Rubric 建议</h3><div class="grid grid-3"><div class="card card-blue"><h4>完整性 34 / 40</h4><p class="desc">覆盖主流程，但缺少异常状态和验收标准。</p></div><div class="card"><h4>可用性 31 / 35</h4><p class="desc">角色路径清晰，提交与反馈入口明确。</p></div><div class="card"><h4>表达规范性 23 / 25</h4><p class="desc">层级清晰，部分术语需要统一。</p></div></div><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn btn-primary" onclick="applyAiSuggestion()">写入评分区</button><button class="btn btn-secondary" onclick="rejectAiSuggestion()">保留人工评分</button><button class="btn btn-ghost" onclick="go('grade')">回到评分页</button></div></div><aside class="card card-blue compact-side"><h3>确认流程</h3><div class="side-step-list"><div class="side-step"><strong>1</strong><span>AI 生成建议</span></div><div class="side-step"><strong>2</strong><span>老师修改确认</span></div><div class="side-step"><strong>3</strong><span>发布到学生端</span></div></div><button class="btn btn-primary side-primary-action" onclick="publishAiConfirmedGrade()">确认发布</button></aside></div>`;
+        <div class="split"><div class="card content-stack"><div class="ai-summary"><div><h3>学生提交摘要</h3><div class="comment-box">${summaryStudent} · ${summaryTitle}<br/>提交链接：${summaryLink}<br/>AI 摘要：${summaryNote}</div></div><div><h3>老师确认</h3><p class="desc">AI 不直接发布成绩。老师核对、修改或拒绝建议后，学生端只看到老师确认后的结果。</p></div></div><h3>AI 建议记录</h3><div class="list">${renderProductAiSuggestions()}</div><h3>AI Rubric 建议</h3><div class="grid grid-3"><div class="card card-blue"><h4>完整性 34 / 40</h4><p class="desc">覆盖主流程，但缺少异常状态和验收标准。</p></div><div class="card"><h4>可用性 31 / 35</h4><p class="desc">角色路径清晰，提交与反馈入口明确。</p></div><div class="card"><h4>表达规范性 23 / 25</h4><p class="desc">层级清晰，部分术语需要统一。</p></div></div><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn btn-primary" onclick="applyAiSuggestion()">写入评分区</button><button class="btn btn-secondary" onclick="rejectAiSuggestion()">保留人工评分</button><button class="btn btn-ghost" onclick="go('grade')">回到评分页</button></div></div><aside class="card card-blue compact-side"><h3>确认流程</h3><div class="side-step-list"><div class="side-step"><strong>1</strong><span>AI 生成建议</span></div><div class="side-step"><strong>2</strong><span>老师修改确认</span></div><div class="side-step"><strong>3</strong><span>发布到学生端</span></div></div><button class="btn btn-primary side-primary-action" onclick="publishAiConfirmedGrade()">确认发布</button></aside></div>`;
     }
     function renderProductStudentHome() {
       const submission = latestSubmission();
@@ -168,12 +225,15 @@
       const graded = productState.grades.length;
       const pendingGrades = Math.max(0, submitted - graded);
       const peerDone = productState.peerReviews.filter(item => item.status === 'done').length;
-      const aiPending = productState.aiSuggestions.length;
+      const aiPending = pendingAiSuggestions().length;
       const analytics = productState.teacherAnalytics;
       const courseCount = analytics ? 1 : 4;
       const studentCount = analytics ? analytics.totalStudents : 126;
-      const pendingGradingCount = analytics ? analytics.pendingGrading : pendingGrades;
-      const gradingRate = analytics ? (analytics.gradedCount > 0 ? Math.round((analytics.gradedCount / (analytics.submittedCount || 1)) * 100) : 76) : (submitted ? Math.round((graded / submitted) * 100) : 76);
+      const pendingGradingCount = Math.max(0, analytics ? analytics.pendingGrading : pendingGrades);
+      const rawGradingRate = analytics
+        ? (analytics.submittedCount > 0 ? Math.round((analytics.gradedCount / analytics.submittedCount) * 100) : 0)
+        : (submitted ? Math.round((graded / submitted) * 100) : 0);
+      const gradingRate = Math.max(0, Math.min(100, rawGradingRate));
       const analyticsAvgScore = analytics ? analytics.avgScore : '--';
       const analyticsRiskCount = analytics ? analytics.riskStudentCount : '--';
       return `
@@ -226,7 +286,7 @@
       const detailVersion = firstSubmission ? `v${firstSubmission.version}` : '--';
       const detailLink = firstSubmission ? escapeHtml(firstSubmission.link || '未填写链接') : '--';
       const detailNote = firstSubmission ? escapeHtml(firstSubmission.note || '无说明') : '--';
-      const detailFiles = (firstSubmission && firstSubmission.files && firstSubmission.files.length) ? firstSubmission.files.map(f => `<a href="${f}" target="_blank" style="color:#2979FF">${escapeHtml(f.split('/').pop())}</a>`).join('<br/>') : '无附件';
+      const detailFiles = (firstSubmission && firstSubmission.files && firstSubmission.files.length) ? firstSubmission.files.map(f => `<a href="${attachmentUrl(f)}" target="_blank" style="color:#2979FF">${escapeHtml(attachmentName(f))}</a>`).join('<br/>') : '无附件';
       const detailTime = firstSubmission ? formatProductTime(firstSubmission.submittedAt) : '--';
 
       return `
@@ -234,7 +294,7 @@
         <div class="grid grid-4"><div class="card"><div class="stat-number">${pendingCount}</div><div class="stat-label">当前待评分</div></div><div class="card"><div class="stat-number">${avgScore}</div><div class="stat-label">平均分</div></div><div class="card"><div class="stat-number">${maxScore} / ${minScore}</div><div class="stat-label">最高分 / 最低分</div></div><div class="card card-blue"><div class="stat-number">${submissions.length}</div><div class="stat-label">提交总数</div></div></div>
         <div class="section-head"><div><h2>待评分统计</h2><p>先看整体提交量和评分进度，再逐份打分。</p></div></div>
         <div class="tabs"><button id="gradingFilterAll" class="tab-pill active" data-grading-status="all" onclick="filterGrading('all')">全部 ${submissions.length}</button><button class="tab-pill" data-grading-status="pending" onclick="filterGrading('pending')">未评分 ${pendingCount}</button><button class="tab-pill" data-grading-status="graded" onclick="filterGrading('graded')">已评分 ${gradedCount}</button></div>
-        <div class="split"><div><div class="card"><h3>提交队列</h3><div class="list" style="margin-top:16px">${queueRows}</div><div id="gradingEmptyState" style="display:none">${emptyState('没有匹配的提交', '切换到「全部」查看当前作业的所有提交。')}</div></div></div><div class="card content-stack"><h3>提交材料</h3><div class="comment-box" style="margin-top:16px">学生：${detailStudent}<br/>文档链接：${detailLink}<br/>说明：${detailNote}<br/>附件：${detailFiles}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="openStudentDocumentLink()">打开文档链接</button><button class="btn btn-ghost" onclick="go('assignments')">查看作业要求</button></div></div><div id="submissionReviewPanel" class="card content-stack"><span class="badge">老师查看提交详情</span><h3 style="margin-top:12px">${detailStudent} · ${detailTitle}</h3><p class="desc">${detailVersion} · ${detailTime}。老师先核对报告内容、版本、风险和批注，再进入 Rubric 打分。</p><div class="grid grid-3" style="margin-top:16px"><div class="card"><h3>完整性 40 分</h3><input id="rubricCompleteness" class="field" type="number" min="0" max="40" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>可用性 35 分</h3><input id="rubricUsability" class="field" type="number" min="0" max="35" value="0" oninput="updateRubricTotal()"></div><div class="card"><h3>表达规范性 25 分</h3><input id="rubricVisual" class="field" type="number" min="0" max="25" value="0" oninput="updateRubricTotal()"></div></div><div class="field-group full" style="margin-top:16px"><label>老师评语</label><textarea id="teacherComment" placeholder="填写评语后发布成绩到学生端反馈页。"></textarea></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-primary" onclick="publishGradeFromPage('${firstSubmission ? firstSubmission.id : ''}')">发布成绩</button><button class="btn btn-secondary" onclick="saveGradeDraft()">保存草稿</button><button class="btn btn-ghost" onclick="go('aiGrading')">AI 辅助批改</button></div></div></div>`;
+        <div class="split"><div><div class="card"><h3>提交队列</h3><div class="list" style="margin-top:16px">${queueRows}</div><div id="gradingEmptyState" style="display:none">${emptyState('没有匹配的提交', '切换到「全部」查看当前作业的所有提交。')}</div></div></div>${renderSubmissionReviewPanel(firstSubmission)}</div>`;
     }
 
     function hydrateAssignmentDetail() {
@@ -320,6 +380,9 @@
       if (aiGradingPage) aiGradingPage.innerHTML = renderProductAiGradingPage();
       const gradePage = document.getElementById('grade');
       if (gradePage) gradePage.innerHTML = renderProductGradePage();
+      if (currentPage === 'grade' && typeof applyPendingAiGradeSuggestion === 'function') {
+        setTimeout(applyPendingAiGradeSuggestion, 0);
+      }
       const receipt = document.getElementById('submissionReceiptCard');
       if (receipt) {
         receipt.innerHTML = `<span class="badge ${latestSubmission() ? 'success' : 'warning'}">${latestSubmission() ? `已提交 v${latestSubmission().version}` : '等待提交'}</span><h3 style="margin-top:12px">提交凭证</h3><p class="desc">提交成功后给学生一个可追溯凭证，证明自己已经提交，也能知道后续是否还能修改。</p>${renderSubmissionReceiptGrid()}<div class="section-head"><div><h3>状态流转</h3><p>回执页让学生知道当前提交已经进入哪个环节。</p></div></div><div class="workflow"><div class="workflow-step" data-receipt-step="submitted"><div class="step-number">1</div><p class="desc">已提交：系统保存提交编号和当前版本。</p></div><div class="workflow-step" data-receipt-step="notified"><div class="step-number">2</div><p class="desc">通知确认：老师端提交队列和通知中心已同步。</p></div><div class="workflow-step" data-receipt-step="grading"><div class="step-number">3</div><p class="desc">等待评分：老师评分后进入成绩反馈页。</p></div></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"><button class="btn btn-secondary" onclick="viewSubmissionReceipt()">查看回执</button><button class="btn btn-secondary" onclick="editSubmittedWork()">可修改入口</button><button class="btn btn-ghost" onclick="downloadSubmissionReceipt()">下载提交凭证</button><button class="btn btn-primary" onclick="confirmSubmissionNotification()">通知确认</button></div>`;
@@ -332,17 +395,35 @@
         assignmentList.innerHTML = `${assignmentRows}<div id="assignmentEmptyState" style="display:none">${emptyState('没有找到匹配的作业', '换个关键词，或切换到全部状态查看当前课程下的作业。')}</div>`;
       }
     }
-    function notificationTypeFromTitle(title = '') {
-      const normalized = String(title).toLowerCase();
-      if (title.includes('作业') || normalized.includes('assignment')) return 'assignment';
-      if (title.includes('提交') || normalized.includes('submission')) return 'submission';
-      if (title.includes('成绩') || title.includes('评分') || normalized.includes('grade')) return 'grade';
-      if (title.includes('互评') || normalized.includes('peer')) return 'peer';
-      if (title.includes('风险') || normalized.includes('risk')) return 'risk';
+    function notificationTypeFromTitle(title = '', body = '') {
+      const text = `${title} ${body}`;
+      const normalized = text.toLowerCase();
+      if (text.includes('互评') || normalized.includes('peer review') || normalized.includes('peer')) return 'peer';
+      if (text.includes('作业') || normalized.includes('assignment')) return 'assignment';
+      if (text.includes('提交') || normalized.includes('submission')) return 'submission';
+      if (text.includes('成绩') || text.includes('评分') || normalized.includes('grade')) return 'grade';
+      if (text.includes('风险') || normalized.includes('risk')) return 'risk';
       return 'system';
     }
+    function localizeNotificationTitle(title = '') {
+      const normalized = String(title).toLowerCase();
+      if (normalized.includes('new assignment published')) return '新作业已发布';
+      if (normalized.includes('new submission received')) return '收到新的作业提交';
+      if (normalized.includes('peer review submitted')) return '学生已提交互评';
+      if (normalized.includes('new peer review assignment')) return '互评任务已发布';
+      if (normalized.includes('grade published')) return '成绩已发布';
+      return title;
+    }
+    function localizeNotificationBody(body = '') {
+      return String(body)
+        .replace(/ has been published\.$/, ' 已发布。')
+        .replace(/^(.+) submitted (.+) v(\d+)\.$/, '$1 提交了 $2 v$3。')
+        .replace(/^(.+) completed peer review for (.+)\.$/, '$1 已完成对 $2 的互评。')
+        .replace(/^You have been assigned to review a peer's submission\.$/, '老师已发布互评任务，请到互评中心查看被分配的作品。')
+        .replace(/^(.+) grade has been published: (.+)\.$/, '$1 成绩已发布：$2 分。');
+    }
     function targetPageFromNotification(item) {
-      const type = notificationTypeFromTitle(item.title);
+      const type = notificationTypeFromTitle(item.title, item.body);
       if (type === 'assignment') return 'assignmentDetail';
       if (type === 'submission') return role === 'teacher' ? 'grade' : 'submit';
       if (type === 'grade') return 'feedback';
@@ -362,9 +443,10 @@
       const teacherTodo = list.filter(item => item.role === 'teacher').length;
       const adminTodo = list.filter(item => item.role === 'admin').length;
       const rows = list.length ? list.map(item => {
-        const type = notificationTypeFromTitle(item.title);
+        const type = notificationTypeFromTitle(item.title, item.body);
         const badge = item.read ? '<span class="badge success">已读</span>' : '<span class="badge warning">未读</span>';
-        return `<div class="assignment-row" data-notification-id="${item.id}" data-notification-type="${type}" data-notification-read="${item.read ? 'true' : 'false'}"><div><div class="row-title">${item.title}</div><div class="meta"><span>${item.body || '业务事件'}</span><span>${formatProductTime(item.createdAt)}</span>${badge}</div></div><button class="btn btn-secondary" onclick="jumpFromNotification('${targetPageFromNotification(item)}','${item.id}')">查看</button></div>`;
+        const defaultHidden = item.read ? ' style="display:none"' : '';
+        return `<div class="assignment-row" data-notification-id="${item.id}" data-notification-type="${type}" data-notification-read="${item.read ? 'true' : 'false'}"${defaultHidden}><div><div class="row-title">${escapeHtml(localizeNotificationTitle(item.title))}</div><div class="meta"><span>${escapeHtml(localizeNotificationBody(item.body || '业务事件'))}</span><span>${formatProductTime(item.createdAt)}</span>${badge}</div></div><button class="btn btn-secondary" onclick="jumpFromNotification('${targetPageFromNotification(item)}','${item.id}')">查看</button></div>`;
       }).join('') : emptyState('暂无通知', '当前没有新的截止提醒、评分反馈或老师端预警。有新动态时会出现在这里。');
       return {
         unread,

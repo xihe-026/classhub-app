@@ -62,7 +62,11 @@
           });
           showApp(selectedLoginRole);
         } catch (error) {
-          toast('后端登录失败，已使用本地演示模式进入', 'warning');
+          if (error.status === 401 || error.status === 403) {
+            toast('账号、密码或选择的身份不匹配，请确认后重试', 'error');
+            return;
+          }
+          toast('后端不可用，已使用本地演示模式进入', 'warning');
           showApp(selectedLoginRole);
         }
       });

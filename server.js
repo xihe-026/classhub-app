@@ -87,7 +87,12 @@ function publicUser(user) {
 }
 
 function send(res, code, body, type = 'text/plain; charset=utf-8') {
-  res.writeHead(code, { 'Content-Type': type });
+  res.writeHead(code, {
+    'Content-Type': type,
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  });
   res.end(body);
 }
 
@@ -95,8 +100,22 @@ function sendJson(res, code, payload) {
   send(res, code, JSON.stringify(payload, null, 2), 'application/json; charset=utf-8');
 }
 
+function userNameById(userId) {
+  return users.find(user => user.id === userId)?.name
+    || (db.registeredUsers || []).find(user => user.id === userId)?.name
+    || userId;
+}
+
+function withSubmissionStudentName(submission) {
+  return { ...submission, studentName: userNameById(submission.studentId) };
+}
+
 function noContent(res) {
-  res.writeHead(204);
+  res.writeHead(204, {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  });
   res.end();
 }
 
@@ -188,6 +207,14 @@ function addAuditLog(actor, action, targetType, targetId, targetText) {
   db.auditLogs.unshift(log);
   saveDb();
   return log;
+}
+
+function normalizeUploadName(filename) {
+  const raw = String(filename || 'file');
+  const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+  const rawHasCjk = /[\u4e00-\u9fff]/.test(raw);
+  const decodedHasCjk = /[\u4e00-\u9fff]/.test(decoded);
+  return !rawHasCjk && decodedHasCjk && !decoded.includes('�') ? decoded : raw;
 }
 
 function listAssignments(query) {
@@ -283,7 +310,7 @@ async function handleApi(req, res, url) {
       publishedAt: new Date().toISOString(),
     };
     db.assignments.unshift(assignment);
-    addNotification('student', 'New assignment published', `${assignment.title} has been published.`);
+    addNotification('student', '新作业已发布', `${assignment.title} 已发布。`);
     addAuditLog(user, 'publish_assignment', 'assignment', assignment.id, assignment.title);
     saveDb();
     return ok(res, assignment);
@@ -294,7 +321,7 @@ async function handleApi(req, res, url) {
     const user = requireRole(req, res, ['teacher', 'admin']);
     if (!user) return;
     const assignmentId = submissionMatch[1];
-    return ok(res, db.submissions.filter(item => item.assignmentId === assignmentId));
+    return ok(res, db.submissions.filter(item => item.assignmentId === assignmentId).map(withSubmissionStudentName));
   }
 
   if (submissionMatch && method === 'POST') {
@@ -326,10 +353,10 @@ async function handleApi(req, res, url) {
       submittedAt: new Date().toISOString(),
     };
     db.submissions.unshift(submission);
-    addNotification('teacher', 'New submission received', `${user.name} submitted ${assignment.title} v${nextVersion}.`);
+    addNotification('teacher', '收到新的作业提交', `${user.name} 提交了 ${assignment.title} v${nextVersion}。`);
     addAuditLog(user, 'submit_assignment', 'submission', submission.id, `${assignment.title} v${nextVersion}`);
     saveDb();
-    return ok(res, submission);
+    return ok(res, withSubmissionStudentName(submission));
   }
 
   // ── Peer Review ──
@@ -385,7 +412,7 @@ async function handleApi(req, res, url) {
     // Mark peer assignment as completed
     const pa = db.peerAssignments.find(a => a.assignmentId === assignmentId && a.reviewerId === user.id && a.revieweeId === body.revieweeId);
     if (pa) pa.status = 'completed';
-    addNotification('teacher', 'Peer review submitted', `${user.name} completed peer review for ${review.revieweeName}.`);
+    addNotification('teacher', '学生已提交互评', `${user.name} 已完成对 ${review.revieweeName} 的互评。`);
     addAuditLog(user, 'submit_peer_review', 'peer_review', review.id, `${assignment.title} · ${review.revieweeName}`);
     saveDb();
     return ok(res, review);
@@ -411,7 +438,7 @@ async function handleApi(req, res, url) {
     const reviewer = users.find(u => u.id === body.reviewerId)
       || (db.registeredUsers || []).find(u => u.id === body.reviewerId);
     if (reviewer) {
-      addNotification('student', 'New peer review assignment', `You have been assigned to review a peer's submission.`, reviewer.id);
+      addNotification('student', '互评任务已发布', '老师已发布互评任务，请到互评中心查看被分配的作品。', reviewer.id);
     }
     addAuditLog(user, 'assign_peer_review', 'peer_assignment', pa.id, `${body.reviewerId} → ${body.revieweeId}`);
     saveDb();
@@ -421,7 +448,7 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && pathname === '/api/v1/me/submissions') {
     const user = requireRole(req, res, ['student']);
     if (!user) return;
-    return ok(res, db.submissions.filter(item => item.studentId === user.id));
+    return ok(res, db.submissions.filter(item => item.studentId === user.id).map(withSubmissionStudentName));
   }
 
   if (method === 'GET' && pathname === '/api/v1/me/grades') {
@@ -466,7 +493,7 @@ async function handleApi(req, res, url) {
     };
     db.grades.unshift(grade);
     submission.status = 'reviewed';
-    addNotification('student', 'Grade published', `${assignment?.title || 'Assignment'} grade has been published: ${score}.`, submission.studentId);
+    addNotification('student', '成绩已发布', `${assignment?.title || '作业'} 成绩已发布：${score} 分。`, submission.studentId);
     addAuditLog(user, 'publish_grade', 'grade', grade.id, `${assignment?.title || 'Assignment'} · ${score}`);
     saveDb();
     return ok(res, grade);
@@ -540,7 +567,7 @@ async function handleApi(req, res, url) {
     const totalStudents = allStudents.length;
     const submittedCount = new Set(courseSubmissions.map(s => s.studentId)).size;
     const gradedCount = courseGrades.length;
-    const submissionRate = totalStudents > 0 ? Math.round((submittedCount / totalStudents) * 100) : 0;
+    const submissionRate = totalStudents > 0 ? Math.min(100, Math.round((submittedCount / totalStudents) * 100)) : 0;
 
     const scores = courseGrades.map(g => g.score).filter(s => typeof s === 'number');
     const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length * 10) / 10 : 0;
@@ -581,7 +608,7 @@ async function handleApi(req, res, url) {
       totalStudents,
       submittedCount,
       gradedCount,
-      pendingGrading: submittedCount - gradedCount,
+      pendingGrading: Math.max(0, submittedCount - gradedCount),
       submissionRate,
       avgScore,
       maxScore,
@@ -742,8 +769,8 @@ async function handleApi(req, res, url) {
       totalStudents,
       submittedCount,
       gradedCount,
-      pendingGrading: submittedCount - gradedCount,
-      submissionRate: totalStudents > 0 ? Math.round((submittedCount / totalStudents) * 100) : 0,
+      pendingGrading: Math.max(0, submittedCount - gradedCount),
+      submissionRate: totalStudents > 0 ? Math.min(100, Math.round((submittedCount / totalStudents) * 100)) : 0,
       avgScore,
       maxScore,
       minScore,
@@ -823,7 +850,7 @@ async function handleApi(req, res, url) {
       keepExtensions: true,
       maxFileSize: 50 * 1024 * 1024,
       filename: (name, ext, part) => {
-        const safeName = Buffer.from(part.originalFilename || 'file', 'latin1').toString('utf8');
+        const safeName = normalizeUploadName(part.originalFilename);
         const base = safeName.replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]/g, '_').slice(0, 80);
         return `${Date.now()}_${base}`;
       },
@@ -834,7 +861,7 @@ async function handleApi(req, res, url) {
       if (!fileArr.length) return fail(res, 400, 'VALIDATION_ERROR', 'No file provided.');
       const uploaded = fileArr.map(f => ({
         url: `/uploads/${path.basename(f.filepath || f.newFilename || '')}`,
-        name: f.originalFilename || 'file',
+        name: normalizeUploadName(f.originalFilename),
         size: f.size,
       }));
       return ok(res, { files: uploaded });
@@ -847,6 +874,10 @@ async function handleApi(req, res, url) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || `${host}:${port}`}`);
+  if (req.method === 'OPTIONS') {
+    noContent(res);
+    return;
+  }
   if (url.pathname === '/favicon.ico') {
     noContent(res);
     return;

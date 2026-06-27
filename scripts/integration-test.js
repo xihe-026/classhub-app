@@ -151,6 +151,17 @@ async function runFlow() {
   assert(studentGrades.status === 200, 'student grade query failed');
   assert(studentGrades.body.data.some(item => item.id === grade.body.data.id), 'missing grade in student grade list');
 
+  const peerAssignment = await request('/api/v1/peer-assignments', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${teacherToken}` },
+    body: JSON.stringify({
+      assignmentId,
+      reviewerId: 'user_student_002',
+      revieweeId: 'user_student_001',
+    }),
+  });
+  assert(peerAssignment.status === 200, 'peer assignment publish failed');
+
   const teacherGrades = await request('/api/v1/grades', {
     headers: { Authorization: `Bearer ${teacherToken}` },
   });
@@ -162,6 +173,15 @@ async function runFlow() {
   });
   assert(unreadNotifications.status === 200, 'notification query failed');
   assert(unreadNotifications.body.data.length >= 1, 'missing unread student notification');
+
+  const reviewerNotifications = await request('/api/v1/notifications?read=false', {
+    headers: { Authorization: 'Bearer demo-token-user_student_002' },
+  });
+  assert(reviewerNotifications.status === 200, 'reviewer notification query failed');
+  assert(
+    reviewerNotifications.body.data.some(item => item.title.includes('互评')),
+    'missing peer review notification for reviewer'
+  );
 
   const markAllRead = await request('/api/v1/notifications/mark-all-read', {
     method: 'POST',
