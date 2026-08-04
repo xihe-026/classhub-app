@@ -318,15 +318,26 @@
 
 // Peer review, AI grading, grading, admin, and announcement actions.
     async function submitPeerReview() {
+      const current = peerReviewSubmissionPool()[0];
+      const completeness = Number(document.getElementById('peerScoreCompleteness')?.value || 0);
+      const usability = Number(document.getElementById('peerScoreUsability')?.value || 0);
+      const visual = Number(document.getElementById('peerScoreVisual')?.value || 0);
+      const total = Math.max(0, Math.min(100, completeness + usability + visual));
+      if (!current) { toast('暂无可提交的互评作品', 'warning'); return; }
+      if (!total) { toast('请先填写互评分数', 'warning'); return; }
+      const comment = document.getElementById('peerReviewComment')?.value?.trim() || '已完成互评。';
       const result = await ProductStore.addPeerReview(createPeerReview({
-        revieweeName: '陈明',
-        revieweeId: 'user_student_002',
-        score: 84,
-        comment: '报告结构完整，建议补充异常场景和验收标准。',
+        assignmentTitle: current.assignmentTitle || ASSIGNMENT.title,
+        revieweeName: current.studentName || current.studentId || '学生',
+        revieweeId: current.studentId || 'user_student_002',
+        score: total,
+        comment,
       }));
-      addProductNotification('teacher', '学生已提交互评', '林小雨完成了需求分析报告互评。');
-      addProductAudit('提交互评', '需求分析报告 · 陈明');
+      addProductNotification('teacher', '学生已提交互评', `${current.assignmentTitle || ASSIGNMENT.title} 互评已提交：${total} 分。`);
+      addProductAudit('提交互评', `${current.assignmentTitle || ASSIGNMENT.title} · ${total} 分`);
       saveProductState();
+      renderPages();
+      go('peerReview');
       toast(result.mode === 'api' ? '已通过后端 API 提交互评' : '后端暂不可用，已保存到本地', result.mode === 'api' ? 'success' : 'warning');
     }
     function savePeerReviewDraft() {
