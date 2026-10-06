@@ -3,6 +3,11 @@ data/
 uploads/
 *.log
 
+# 调试输出转储（本地重定向产生的垃圾，不入库）
+stderr.txt
+stdout.txt
+server-log.txt
+
 node_modules/
 .env
 .DS_Store
